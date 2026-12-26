@@ -1,0 +1,4 @@
+# Rust / Cargo build artifacts
+/target/
+*.swp
+*~
