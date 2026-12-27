@@ -148,4 +148,172 @@ fn headless_quick_run() {
     }
     assert_eq!(count, 15);
     assert!(last >= 15000.);
+    let observer_seconds: f64 = summary
+        .split_once("of one logical CPU over ")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(observer_seconds * 1000.0 > last);
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    use std::path::Path;
+
+    fn mode(path: &Path, bits: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(bits)).unwrap();
+    }
+
+    fn checkout(dir: &Sandbox, bits: u32) -> PathBuf {
+        let repo = dir.0.join("checkout");
+        fs::create_dir(&repo).unwrap();
+        mode(&repo, bits);
+        repo
+    }
+
+    fn fallback_run(label: &str, bits: u32, xdg: Option<&str>) {
+        let dir = Sandbox::new(label);
+        let repo = checkout(&dir, bits);
+        let home = dir.0.join("home");
+        fs::create_dir(&home).unwrap();
+        mode(&home, 0o755);
+        let mut cmd = Command::new("/bin/bash");
+        cmd.env_clear().current_dir(&repo).env("HOME", &home).args([
+            "-c",
+            r#"umask 0002 && exec "$1" --quick"#,
+            "test",
+            env!("CARGO_BIN_EXE_workspace-benchmark"),
+        ]);
+        let mut state = home.join(".local/state");
+        if let Some(value) = xdg {
+            if value == "absolute" {
+                state = dir.0.join("custom state");
+                cmd.env("XDG_STATE_HOME", &state);
+            } else {
+                cmd.env("XDG_STATE_HOME", value);
+            }
+        }
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let app = state.join("ubuntu-server-workspace");
+        let base = app.join("benchmark-results");
+        let run = fs::read_dir(&base).unwrap().next().unwrap().unwrap().path();
+        assert!(
+            String::from_utf8(out.stdout)
+                .unwrap()
+                .contains(run.to_str().unwrap())
+        );
+        assert!(
+            String::from_utf8(out.stderr)
+                .unwrap()
+                .contains("user state")
+        );
+        assert_eq!(fs::read_dir(repo).unwrap().count(), 0);
+        for path in [&app, &base, &run] {
+            assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o700);
+        }
+        for name in ["summary.md", "samples.csv", "environment.txt"] {
+            assert_eq!(run.join(name).metadata().unwrap().mode() & 0o777, 0o600);
+        }
+        assert_eq!(home.metadata().unwrap().mode() & 0o777, 0o755);
+    }
+
+    #[test]
+    fn checkout_0775_uses_absolute_state() {
+        fallback_run("xdg", 0o775, Some("absolute"))
+    }
+    #[test]
+    fn world_writable_checkout_uses_home() {
+        fallback_run("home", 0o777, None)
+    }
+    #[test]
+    fn relative_state_is_ignored() {
+        fallback_run("relative", 0o775, Some("relative"))
+    }
+
+    #[test]
+    fn unsafe_storage_fails_without_redirecting_writes() {
+        let dir = Sandbox::new("unsafe");
+        let repo = checkout(&dir, 0o775);
+        let run = || {
+            let mut cmd = dir.command();
+            cmd.current_dir(&repo).arg("--quick");
+            cmd
+        };
+        let fails = |cmd: &mut Command| {
+            let out = cmd.output().unwrap();
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+        };
+        fails(&mut run());
+        for home in ["", "/", "relative"] {
+            fails(run().env("HOME", home))
+        }
+        let unsafe_state = dir.0.join("shared");
+        fs::create_dir(&unsafe_state).unwrap();
+        mode(&unsafe_state, 0o777);
+        fails(run().env("XDG_STATE_HOME", &unsafe_state));
+        let link = dir.0.join("linked");
+        symlink(&unsafe_state, &link).unwrap();
+        fails(run().env("XDG_STATE_HOME", link.join("state")));
+        fails(run().env("HOME", dir.0.join("../untrusted")));
+        assert_eq!(fs::read_dir(&unsafe_state).unwrap().count(), 0);
+        let app = dir.0.join("ubuntu-server-workspace");
+        symlink(&unsafe_state, &app).unwrap();
+        fails(run().env("XDG_STATE_HOME", &dir.0).env("HOME", &dir.0));
+        assert!(!dir.0.join(".local").exists());
+        let local = repo.join("benchmark-results");
+        fs::create_dir(&local).unwrap();
+        mode(&local, 0o755);
+        mode(&repo, 0o755);
+        fails(run().env("HOME", &dir.0));
+        assert!(!dir.0.join(".local").exists());
+        assert_eq!(fs::read_dir(local).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn launcher_executes_only_the_successful_build_artifact() {
+        let dir = Sandbox::new("launcher");
+        let script = dir.0.join("scripts/benchmark.sh");
+        fs::create_dir(script.parent().unwrap()).unwrap();
+        fs::write(&script, include_bytes!("../../../scripts/benchmark.sh")).unwrap();
+        let executable = |path: &Path, contents: &str| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, format!("#!/bin/bash\n{contents}\n")).unwrap();
+            mode(path, 0o700);
+        };
+        executable(&dir.0.join("target/release/workspace-benchmark"), "exit 44");
+        executable(
+            &dir.0.join("target with spaces/release/workspace-benchmark"),
+            r#"[[ $# == 2 && $1 == 'a b' && $2 == '*' ]] || exit 45
+exit 2"#,
+        );
+        let cargo = dir.0.join("cargo");
+        let invoke = || {
+            Command::new("/bin/bash")
+                .env_clear()
+                .current_dir(&dir.0)
+                .env("PATH", format!("{}:/usr/bin:/bin", dir.0.display()))
+                .arg(&script)
+                .args(["a b", "*"])
+                .output()
+                .unwrap()
+                .status
+                .code()
+        };
+        for failure in ["exit 1", "exit 0", "echo malformed"] {
+            executable(&cargo, failure);
+            assert_eq!(invoke(), Some(1));
+        }
+        let message = r#"printf '{"reason":"compiler-artifact","target":{"kind":["bin"],"name":"workspace-benchmark"},"executable":"%s/target with spaces/release/workspace-benchmark","fresh":true}\n' "$PWD""#;
+        executable(&cargo, message);
+        assert_eq!(invoke(), Some(2));
+        executable(&cargo, &format!("{message}\n{message}"));
+        assert_eq!(invoke(), Some(1));
+    }
 }

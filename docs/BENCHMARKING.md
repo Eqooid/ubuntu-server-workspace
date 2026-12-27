@@ -16,9 +16,18 @@ cargo build --release -p workspace-benchmark
 ./scripts/benchmark.sh --baseline
 ```
 
-The Bash launcher resolves the repository root, builds only the release benchmark offline with the lockfile, then replaces itself with the binary. It requires installed Cargo, stable Rust and a linker. Use `bash scripts/benchmark.sh --quick` if the executable bit is absent. Standard Cargo output paths and explicit `CARGO_TARGET_DIR` and `CARGO_BUILD_TARGET` are supported. For custom Cargo layouts run the built binary directly.
+The Bash launcher resolves the repository root and runs a locked, offline release build for the benchmark binary only. It requires installed stable Rust, Cargo and a linker. Use `bash scripts/benchmark.sh --quick` if the executable bit is absent. Cargo exits before Bash replaces itself with the executable from the successful build's compiler-artifact message. This keeps Cargo outside the sampling window and preserves arguments and exit codes.
 
-The launcher writes under the repository root. A direct invocation such as `./target/release/workspace-benchmark --quick` writes under the current directory, even outside the checkout. Only the repository root's `benchmark-results/` has the project ignore rule.
+Cargo selects the actual target directory and target, including `CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET` and Cargo configuration. The launcher accepts a single directly runnable Linux binary with an absolute, unescaped path, including spaces. Ambiguous artifacts, JSON-escaped paths and unsupported message layouts fail without guessing an older path. Cross-target runners are unsupported. Use a trusted build tree and avoid concurrent replacement. For reference runs, execute the verified release binary directly after stabilization, for example `./target/release/workspace-benchmark --quick` with default native settings.
+
+### Report selection
+
+The launcher works from the repository root. Direct execution uses the caller's working directory. The tool prints its chosen run path before sampling. Only the repository root's `benchmark-results/` has the project's Git ignore rule.
+
+1. Prefer `./benchmark-results/` when the effective user owns the working directory and neither group nor others can write there. An existing unsafe local results path, file or symlink stops the run.
+2. For an unsuitable working directory, including an Ubuntu checkout with mode 0775 and umask 0002, the tool announces fallback. It prefers `$XDG_STATE_HOME/ubuntu-server-workspace/benchmark-results/` with a suitable absolute state root. Missing, empty, relative or unsafe state settings lead to `$HOME/.local/state/ubuntu-server-workspace/benchmark-results/`. HOME must be absolute and cannot be the filesystem root.
+3. Reject parent traversal and symlinks. State ancestors must be root-owned or user-owned. A root-owned sticky directory may protect an existing private subtree. The tool never creates a child directly in that shared directory. General user directories may be readable by others. Group write is allowed only on user-owned state ancestors with the effective group verified as a same-name local private group with no other listed members or primary users.
+4. Application and results directories must be user-owned and private (0700). New directories use 0700 and report files use 0600. Existing permissions stay unchanged. Unsafe application paths, permission failures, storage errors or unavailable secure storage stop the run. A write failure never redirects evidence to another location.
 
 | Option | Seconds | Expected one-second intervals | Use |
 |---|---:|---:|---|
@@ -62,7 +71,9 @@ At both boundaries GNU df reports root filesystem type, total and available capa
 
 ## Observer overhead
 
-Observer CPU equals 100 times the difference in self stat user plus system ticks divided by `getconf CLK_TCK` and actual elapsed seconds. No processor-count division applies. Unknown tick frequency leaves CPU unavailable. Tick granularity can produce measured zeros. No child runs inside the sample loop. Setup, external inventory, post-window work and child CPU are excluded. Measurements include the observer's effect on the system without subtraction.
+Observer CPU equals 100 times the difference in self stat user plus system ticks divided by `getconf CLK_TCK` and the observer's own monotonic elapsed seconds. No processor-count division applies. Missing ticks, rollback, invalid elapsed time or unknown frequency leave CPU unavailable. Tick granularity can produce measured zeros.
+
+Compilation and initial environment inventory finish first. Observer timing begins immediately before the initial system snapshot. System deadlines and CSV elapsed and interval times follow the system CPU snapshots. Each observer interval ends after the corresponding memory, RSS and scheduled process reads. Total observer CPU uses the initial reading and the last such endpoint, including the final five-second inventory. The summary reports this duration separately. Post-window environment inventory, report formatting and writes remain outside observer CPU. No child runs inside the sample loop. Child CPU is excluded and no overhead is subtracted from system measurements.
 
 VmRSS is sampled each interval. VmHWM is the process high-water mark through the observation point, including setup but excluding subsequent report formatting. Boundary snapshots also include observer PSS. Development goals are mean observer CPU at most 0.5% of one logical CPU, peak RSS at most 16 MiB and no surviving observer after exit. Verify exit independently.
 
@@ -95,7 +106,9 @@ Repeat at least five independent full cycles. Retain minimum, median, maximum, e
 
 ## Security and privacy
 
-Use an ordinary account. The utility performs no provisioning, service control, uploads or workload changes. Reports omit host and user names, addresses, process identifiers, command lines and environment dumps. Review locally before sharing because configuration details can still identify a system. New directories request 0700 and files 0600. Files use exclusive creation. The final summary is published by hard link after syncing all three files. Existing reports remain intact.
+Use an ordinary account. The utility performs no provisioning, service control, uploads or workload changes. Reports omit host and user names, addresses, process identifiers, command lines and environment dumps. Review locally before sharing because configuration details can still identify a system. The terminal path can include a home directory. Files use exclusive creation. The final summary is published by hard link after syncing all three files. Existing reports remain intact.
+
+Protection assumes trusted root, the invoking account, normal Linux filesystem permissions and locally managed groups. Private-group checks use local passwd and group records. They cannot establish membership from external directories or detect stale group credentials. Use non-group-writable state ancestors on such systems. Safe Rust checks each component before descent, but path checks and later filesystem operations are separate. An actor able to replace a validated ancestor concurrently could race them. Keep the checkout, build inputs and state tree trusted.
 
 ## Troubleshooting
 
@@ -105,6 +118,6 @@ Use an ordinary account. The utility performs no provisioning, service control, 
 | Optional data missing | Check availability of timeout, getconf, df, Git, systemctl and systemd-detect-virt. Unavailable systemd leaves service state uncertain. |
 | Restricted processes or missing PSS | Review readable counts, kernel support and access limits. Keep partial evidence without elevation. |
 | Low uptime or graphical hints | Retry after the reported wait. Review console and active workloads without stopping services. |
-| Output failure | Check free space, hard-link support and permissions. Use an owned directory without group or other write access, and a private owned real results directory. On permissive Windows mounts run the binary from a private Linux directory. |
+| Output failure | Check the selected path, free space, hard-link support and permissions. Review links or existing unsafe paths before retrying. For a shared checkout use a trusted private Linux state location. |
 | Collision or interruption | Keep old evidence. A fresh run tries up to 100 suffixes. Retry later if exhausted. |
 | Invalid options or launcher permission | Pass one documented flag. Use Bash fallback and verify [Git executable mode](DEVELOPMENT.md). |

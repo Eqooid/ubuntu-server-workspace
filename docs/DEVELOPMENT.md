@@ -50,9 +50,28 @@ Check syntax with `bash -n scripts/audit-environment.sh`. Run `bash scripts/audi
 
 ## T03 benchmark verification
 
-Linux integration tests include one real 15-second quick run in an isolated temporary directory. For optimized verification, use `./scripts/benchmark.sh --quick` and inspect `benchmark-results/<run-id>/` using the [benchmark guide](BENCHMARKING.md). Run ShellCheck if already available. Keep generated evidence private and outside Git.
+Linux integration tests include real 15-second quick runs in isolated directories. For optimized verification, use `./scripts/benchmark.sh --quick` and inspect the printed report path. A group-writable checkout uses private user state as described in the [benchmark guide](BENCHMARKING.md). Keep generated evidence private and outside Git.
 
-Keep Bash scripts LF-only. The owner must stage the new launcher with `git add --chmod=+x scripts/benchmark.sh` and verify mode `100755` using `git ls-files --stage scripts/benchmark.sh`. Use `bash scripts/benchmark.sh --help` on checkouts lacking execute permission.
+## Cross-platform shell scripts
+
+Directly executable Bash scripts require a valid shebang, LF endings, no UTF-8 BOM and Git mode `100755`. Windows filesystem attributes alone cannot establish the executable bit stored in Git. From Windows, substitute the script path for `<script>` and verify the index after staging.
+
+```sh
+git add <script>
+git update-index --chmod=+x <script>
+git ls-files --stage <script>
+git diff --cached --summary
+```
+
+On Linux verify the checkout and syntax. Run ShellCheck when installed.
+
+```sh
+git ls-files --stage <script>
+test -x <script>
+bash -n <script>
+```
+
+Test direct execution on Linux when available using a documented invocation with appropriate side effects, such as `./scripts/benchmark.sh --help`. Explicit Bash invocation alone cannot verify executable mode.
 
 ## Code and dependency review
 

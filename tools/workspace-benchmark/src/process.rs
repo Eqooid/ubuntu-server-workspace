@@ -9,7 +9,11 @@ pub fn ticks(text: &str) -> Option<u64> {
 }
 
 pub fn utilization(a: Option<u64>, b: Option<u64>, seconds: f64, hz: Option<u64>) -> Option<f64> {
-    Some(100.0 * rate(a, b, seconds)? / hz.filter(|h| *h > 0)? as f64)
+    if !seconds.is_finite() || seconds <= 0.0 {
+        return None;
+    }
+    let percent = 100.0 * rate(a, b, seconds)? / hz.filter(|h| *h > 0)? as f64;
+    percent.is_finite().then_some(percent)
 }
 
 #[derive(Default)]

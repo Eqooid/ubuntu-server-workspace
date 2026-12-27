@@ -1,13 +1,14 @@
 use crate::{Profile, Sample, Window, statistics::summarize};
+#[cfg(target_os = "linux")]
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
     fmt::Display,
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
-pub const LIMITS: &str = "Visibility depends on procfs permissions and namespaces. RSS can double-count shared pages. PSS covers readable processes only. Memory unavailable is an estimate. Disk activity unavailable (device mapping unverified). Shell and session hints cannot establish host-wide absence of graphics. Service state does not establish container activity. Observer CPU excludes children, setup, final inventory and reporting. Tick resolution can hide short bursts. No overhead is subtracted.";
+pub const LIMITS: &str = "Visibility depends on procfs permissions and namespaces. RSS can double-count shared pages. PSS covers readable processes only. Memory unavailable is an estimate. Disk activity unavailable (device mapping unverified). Shell and session hints cannot establish host-wide absence of graphics. Service state does not establish container activity. Observer CPU includes scheduled process reads and excludes children, setup, post-window inventory and reporting. Tick resolution can hide short bursts. No overhead is subtracted.";
 
 pub fn display<T: Display>(value: Option<T>) -> String {
     value.map_or_else(|| "unavailable".into(), |v| v.to_string())
@@ -17,47 +18,44 @@ pub fn mib(value: Option<u64>) -> String {
     display(value.map(|v| format!("{:.3} MiB", v as f64 / 1024.)))
 }
 
-fn private_dir(path: &Path) -> io::Result<()> {
+#[cfg(any(target_os = "linux", test))]
+pub fn private_dir(path: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
     }
-    builder.create(path)
-}
-
-pub fn reserve() -> io::Result<PathBuf> {
-    let base = Path::new("benchmark-results");
+    builder.create(path)?;
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::fs::MetadataExt;
-        let owner = fs::metadata("/proc/self")?.uid();
-        let cwd = fs::metadata(".")?;
-        if cwd.uid() != owner || cwd.mode() & 0o022 != 0 {
+        let m = path.symlink_metadata()?;
+        if !m.is_dir() || m.mode() & 0o777 != 0o700 {
             return Err(io::Error::other(
-                "use an owned working directory without group or other write access",
-            ));
-        }
-        if let Err(e) = private_dir(base)
-            && e.kind() != io::ErrorKind::AlreadyExists
-        {
-            return Err(e);
-        }
-        let m = base.symlink_metadata()?;
-        if !m.is_dir() || m.uid() != owner || m.mode() & 0o077 != 0 {
-            return Err(io::Error::other(
-                "benchmark-results must be a private owned directory (0700), without symlinks",
+                "cannot establish private directory mode 0700",
             ));
         }
     }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn reserve() -> io::Result<PathBuf> {
+    Err(io::Error::other("measurement requires Linux procfs"))
+}
+
+#[cfg(target_os = "linux")]
+pub fn reserve() -> io::Result<PathBuf> {
+    let base = crate::storage::select()?;
     let id = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?
         .as_nanos();
-    allocate(base, id)
+    allocate(&base, id)
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn allocate(base: &Path, id: u128) -> io::Result<PathBuf> {
     for suffix in 0..100 {
         let path = base.join(format!("{id}-{suffix}"));
@@ -78,6 +76,15 @@ fn write_new(path: &Path, data: &str) -> io::Result<()> {
         opts.mode(0o600);
     }
     let mut file = opts.write(true).create_new(true).open(path)?;
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if file.metadata()?.mode() & 0o777 != 0o600 {
+            return Err(io::Error::other(
+                "cannot establish private report mode 0600",
+            ));
+        }
+    }
     file.write_all(data.as_bytes())?;
     file.sync_all()
 }
@@ -261,6 +268,7 @@ pub fn summary(
         .map(|s| format!("{:.2} MiB mean available", s.values[2])),
     );
     let observer = percent(w.observer_cpu);
+    let observer_seconds = w.observer_elapsed.as_secs_f64();
     let peak = mib(w.peak);
     let name = profile.name;
     let mut markdown = format!(
@@ -276,7 +284,7 @@ Unix start {start} s. Requested {expected} s, measured {duration:.6} s at 1 s de
 
 CPU busy across usable counter deltas **{overall}** of system capacity.
 Context switches per second across usable intervals **{switch_rate}**.
-Observer CPU **{observer}** of one logical CPU, peak RSS **{peak}**.
+Observer CPU **{observer}** of one logical CPU over {observer_seconds:.6} s through the last sample's collection, peak RSS **{peak}**.
 
 ## Interval statistics
 
@@ -362,6 +370,7 @@ mod tests {
                 observer_cpu: None,
             }],
             observer_cpu: None,
+            observer_elapsed: std::time::Duration::from_secs(1),
             peak: None,
         };
         let data = csv(&w.samples);
@@ -385,6 +394,17 @@ mod tests {
         assert_ne!(first, allocate(&root, 1).unwrap());
         assert!(write_new(&file, "replacement").is_err());
         assert_eq!(fs::read_to_string(file).unwrap(), "original");
+        let run = allocate(&root, 2).unwrap();
+        let pending = run.join("summary.pending");
+        write_new(&pending, "interrupted").unwrap();
+        let result = Summary {
+            complete: true,
+            markdown: "Complete".into(),
+            terminal: String::new(),
+        };
+        assert!(save(&run, "environment", "csv", &result).is_err());
+        assert!(!run.join("summary.md").exists());
+        assert_eq!(fs::read_to_string(pending).unwrap(), "interrupted");
         fs::remove_dir_all(root).unwrap();
     }
 }

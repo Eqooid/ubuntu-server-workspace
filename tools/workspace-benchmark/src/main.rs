@@ -6,6 +6,8 @@ mod memory;
 mod process;
 mod report;
 mod statistics;
+#[cfg(target_os = "linux")]
+mod storage;
 
 use std::{
     env, fs,
@@ -22,7 +24,8 @@ const HELP: &str = "Usage: workspace-benchmark [OPTION]
   --standard     Measure for 60 seconds
   --baseline     Measure for 300 seconds after boot stabilization
 
-Linux measurements sample every second and write under benchmark-results/.";
+Linux measurements sample every second. Reports use benchmark-results/
+in a secure checkout or private user state.";
 
 #[derive(Clone, Copy)]
 struct Profile {
@@ -96,12 +99,35 @@ impl Sample {
     }
 }
 
-fn counters() -> (cpu::Stat, Option<u64>) {
-    let stat = cpu::parse(&fs::read_to_string("/proc/stat").unwrap_or_default());
-    let ticks = fs::read_to_string("/proc/self/stat")
-        .ok()
-        .and_then(|s| process::ticks(&s));
-    (stat, ticks)
+fn system_cpu() -> cpu::Stat {
+    cpu::parse(&fs::read_to_string("/proc/stat").unwrap_or_default())
+}
+
+#[derive(Clone, Copy)]
+struct Reading {
+    ticks: Option<u64>,
+    time: Instant,
+}
+
+impl Reading {
+    fn capture() -> Self {
+        let ticks = fs::read_to_string("/proc/self/stat")
+            .ok()
+            .and_then(|s| process::ticks(&s));
+        Self {
+            ticks,
+            time: Instant::now(),
+        }
+    }
+
+    fn since(self, start: Self, hz: Option<u64>) -> Option<f64> {
+        process::utilization(
+            start.ticks,
+            self.ticks,
+            (self.time - start.time).as_secs_f64(),
+            hz,
+        )
+    }
 }
 
 fn next_slot(elapsed: Duration, last: u64) -> u64 {
@@ -111,19 +137,21 @@ fn next_slot(elapsed: Duration, last: u64) -> u64 {
 struct Window {
     samples: Vec<Sample>,
     observer_cpu: Option<f64>,
+    observer_elapsed: Duration,
     peak: Option<u64>,
 }
 
 fn measure(seconds: u64, hz: Option<u64>) -> Window {
     let mut samples = Vec::with_capacity(seconds as usize);
-    let (mut prev, initial) = counters();
-    let mut ticks = initial;
+    let initial = Reading::capture();
+    let mut observer = initial;
+    let mut prev = system_cpu();
     let start = Instant::now();
     let mut previous = Duration::ZERO;
     let mut index = 1;
     while index <= seconds {
         thread::sleep(Duration::from_secs(index).saturating_sub(start.elapsed()));
-        let (current, now) = counters();
+        let current = system_cpu();
         let elapsed = start.elapsed();
         // A late wake represents one longer observation, never a burst of catch-up reads.
         index = elapsed.as_secs().clamp(index, seconds);
@@ -133,7 +161,7 @@ fn measure(seconds: u64, hz: Option<u64>) -> Window {
         let rss = fs::read_to_string("/proc/self/status")
             .ok()
             .and_then(|s| memory::kib(&s, "VmRSS:"));
-        samples.push(Sample {
+        let mut sample = Sample {
             index,
             elapsed,
             interval,
@@ -148,16 +176,21 @@ fn measure(seconds: u64, hz: Option<u64>) -> Window {
                 None
             },
             rss,
-            observer_cpu: process::utilization(ticks, now, dt, hz),
-        });
+            observer_cpu: None,
+        };
+        // Close the observer interval only after all scheduled reads, including slot 15/60/300.
+        let end = Reading::capture();
+        sample.observer_cpu = end.since(observer, hz);
+        observer = end;
+        samples.push(sample);
         prev = current;
-        ticks = now;
         previous = elapsed;
         index = next_slot(start.elapsed(), index);
     }
     Window {
         samples,
-        observer_cpu: process::utilization(initial, ticks, previous.as_secs_f64(), hz),
+        observer_cpu: observer.since(initial, hz),
+        observer_elapsed: observer.time - initial.time,
         peak: process::observer().peak,
     }
 }
@@ -173,9 +206,10 @@ fn run(p: Profile) -> io::Result<()> {
         )));
     }
     let path = report::reserve()?;
+    let location = path.to_string_lossy().escape_default().to_string();
     writeln!(
         io::stdout(),
-        "Profile      {}\nDuration     {} s at 1 s intervals\nCollecting measurements...",
+        "Profile      {}\nDuration     {} s at 1 s intervals\nReport       {location}\nCollecting measurements...",
         p.name,
         p.seconds
     )?;
@@ -201,12 +235,7 @@ fn run(p: Profile) -> io::Result<()> {
     );
     let result = report::summary(p, &window, timestamp, candidate, &inventory);
     report::save(&path, &environment, &report::csv(&window.samples), &result)?;
-    writeln!(
-        io::stdout(),
-        "{}Report       {}",
-        result.terminal,
-        path.display()
-    )?;
+    write!(io::stdout(), "{}", result.terminal)?;
     if !result.complete {
         return Err(io::Error::other(
             "incomplete intervals or invalid CPU/memory data. Check procfs and retry",
@@ -218,6 +247,40 @@ fn run(p: Profile) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn observer_uses_post_inventory_counter_and_time() {
+        let start = Reading {
+            ticks: Some(10),
+            time: Instant::now(),
+        };
+        let previous = Reading {
+            ticks: Some(20),
+            time: start.time + Duration::from_secs(1),
+        };
+        // The final sample includes 15 ticks and 250 ms spent on its inventory.
+        let end = Reading {
+            ticks: Some(55),
+            time: start.time + Duration::from_millis(2250),
+        };
+        assert_eq!(end.since(start, Some(200)), Some(10.));
+        assert_eq!(end.since(previous, Some(200)), Some(14.));
+        assert_eq!(end.since(start, None), None);
+        assert_eq!(end.since(start, Some(0)), None);
+        assert_eq!(end.since(end, Some(200)), None);
+        for ticks in [None, Some(9)] {
+            assert_eq!(Reading { ticks, ..end }.since(start, Some(200)), None);
+        }
+        assert_eq!(
+            end.since(
+                Reading {
+                    ticks: None,
+                    ..start
+                },
+                Some(200)
+            ),
+            None
+        );
+    }
     #[test]
     fn profiles_and_deadlines() {
         for (name, n) in [("--quick", 15), ("--standard", 60), ("--baseline", 300)] {
