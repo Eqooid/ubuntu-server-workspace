@@ -19,6 +19,10 @@ cargo build --workspace --release --locked
 
 No arguments, `-h` or `--help` display help. Use `-V` or `--version` for the package version. Successful commands write to stdout and exit 0. Unknown or extra arguments produce a diagnostic on stderr and exit 2.
 
+## Environment audit
+
+Run `bash scripts/audit-environment.sh` as an ordinary Linux user. The standalone T02 audit reports visible hardware, console, session and recovery information without starting graphics. Follow the [two-pass audit guide](docs/ENVIRONMENT_AUDIT.md) to compare SSH with the VirtualBox console.
+
 ## Local checks
 
 ```sh
