@@ -41,6 +41,7 @@ The default workspace member is [crates/desktop-session](crates/desktop-session)
 
 - [Approved master specification](docs/PROJECT_MASTER_SPECIFICATION.md)
 - [Architecture and future boundaries](docs/ARCHITECTURE.md)
+- [Graphical dependency review and proposed T05 experiment](docs/DEPENDENCY_REVIEW.md)
 - [Development workflow](docs/DEVELOPMENT.md)
 - [Performance budgets and T01 measurements](docs/PERFORMANCE.md)
 - [Security boundaries](docs/SECURITY.md)
