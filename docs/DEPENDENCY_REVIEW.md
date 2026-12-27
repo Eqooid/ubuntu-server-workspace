@@ -32,10 +32,8 @@ with requirements or have a stated blocker.
   tagged source and manuals first. Later release examples indicate activity only.
   Crate metadata describes published inputs. No source archives, installs, builds,
   graphical trials or measurements were needed for this comparison.
-- **Current inspection gap.** Three resolved SSH attempts to `ubuntu-dev` timed out
-  before login. No guest command ran. Index presence, dates, enabled pockets, installed
-  versions, local fonts and all APT outcomes remain unknown. Public records cannot
-  determine the candidate selected by the VM.
+- **T04a follow-up.** Native inspection succeeded after the original SSH timeout.
+  The native results below distinguish installed packages from simulated selections.
 
 ## Historical environment and performance
 
@@ -102,7 +100,7 @@ This excludes dependencies of those libraries and includes potentially installed
 
 | Role | Disposition |
 |---|---|
-| Existing OS / reusable | Recheck systemd-logind, udev, runtime, libc6, libsystemd0, libudev1, polkitd and fonts. No current installed inventory |
+| Existing OS / reusable | See the T04a inventory below for confirmed providers and versions |
 | T05 runtime | Request only sway with recommendations omitted. Remaining direct names beyond shared five are libcairo2, libevdev2, libgdk-pixbuf-2.0-0, libgl1-mesa-dri, libglib2.0-0t64, libinput10, libjson-c5, libpango-1.0-0, libpangocairo-1.0-0, libpcre2-8-0, libsystemd0, libudev1, libwayland-server0, libwlroots12t64, libxcb-icccm4, libxcb1, polkitd and swaybg |
 | Backend | Resolve libdrm2, libgbm1, libegl1, libgles2, libvulkan1 and [libseat1](https://packages.ubuntu.com/noble/libseat1) (0.8.0-1) through package dependencies. Check keyboard data and cursor theme |
 | T09 terminal | Foot adds init-system-helpers, libfcft4t64, libfontconfig1, libutf8proc3 and ncurses-term to the shared five. Verify FreeType, fallback glyphs, terminfo and user units |
@@ -111,21 +109,159 @@ This excludes dependencies of those libraries and includes potentially installed
 | Optional / diagnostic | XWayland only for a later justified X11 need. Weston and wayland-utils diagnostic only. No remote backend. Defer labwc and Alacritty |
 | Unnecessary initially | Sway recommends foot, sway-backgrounds and wmenu. Omit all three at T05. No bar, locker, portals, display manager or new seatd service planned |
 
-**No APT simulation ran.** Sway, Foot, their combined set, labwc, Weston,
-Alacritty and Sway with recommendations were all unreachable. Before provisioning,
-compare installed versions and manual package marks against local policy, show and
-depends data. Check index Release dates and coverage. Use unprivileged
-`apt-get -s --no-install-recommends install sway` as the model for each minimal set,
-both names together for the union, then simulate Sway with recommendations enabled.
-Record unique new packages, reused providers, upgrades, downgrades, removals, download
-and installed deltas per transaction. **All are unknown**, including service effects.
-Never sum separate transactions. Verify actual post-install cost separately.
+## T04a · Native Ubuntu dependency footprint
 
-**Stop for review** on removals, unexpected upgrades or downgrades, server changes,
-display manager, new activation or conflicting policy. Check polkitd activation,
-seatd dependencies, Foot user sockets and defaults even with recommendations disabled.
-Installed helpers need not run. Conversely, missing fonts, cursor resources, keymaps
-or driver modules can leave a valid package transaction unusable.
+**Verified 2026-12-27 22:56:28–22:57:52 UTC** (28 December on the development host).
+The earlier T04 SSH timeout was resolved. Read-only inspection and simulations ran as
+an ordinary user. These observations supplement the historical baseline.
+
+| Guest observation | Result |
+|---|---|
+| Release and tools | Ubuntu 24.04.5 LTS, noble, 6.8.0-155-generic, x86_64 / amd64, APT 2.8.4, dpkg 1.22.6 |
+| Resources | Oracle VirtualBox, 4 logical CPUs, 4,009,204 KiB visible RAM, zero swap, ext4 root with 18,167,447,552 bytes available (16.92 GiB) |
+| Graphics | graphical.target, display-manager missing and inactive, only tty type observed. vboxvideo, card0, no render nodes, card0-VGA-1 connected. Host VRAM and 3D settings remain historical |
+| Policy | No holds. APT recommends enabled. Ubuntu amd64 indexes at priority 500 for noble, updates and security (main, restricted, universe, multiverse). Backports at 100 showed main, universe and multiverse |
+
+Local InRelease dates and Universe amd64 package index file modification times, UTC.
+These dates describe cached metadata. The base release date alone does not imply stale indexes.
+
+| Pocket | InRelease date | Universe file |
+|---|---|---|
+| noble | 2024-04-25 15:10:33 | 2026-09-09 06:45:04 |
+| noble-updates | 2026-12-26 05:40:00 | 2026-12-24 17:50:05 |
+| noble-security | 2026-12-27 07:44:42 | 2026-12-24 16:33:57 |
+| noble-backports | 2026-12-26 05:41:27 | 2026-12-20 12:25:29 |
+
+Updates and security metadata were recent enough to resolve every requested set.
+No refresh, independent signature recheck or mirror comparison was performed.
+Recheck before provisioning. All five applications and three proposed font packages
+were absent. Their local candidates matched the public table above, using the
+**updates** row for Alacritty. The solver selected those versions when requested.
+
+### Targeted inventory
+
+From dpkg-query, apt-mark and apt-cache policy/show. Across the native tables,
+architecture is amd64 unless marked all. For present packages the installed version
+equals the candidate unless shown as installed → candidate. Present entries below
+were automatic except manual ncurses-base. Absent entries give candidates only.
+The separate Sway table lists additional absent packages.
+
+| Role | State | Packages and versions |
+|---|---|---|
+| Core | Present | libc6 `2.39-0ubuntu8.14` · libglib2.0-0t64 `2.80.0-6ubuntu3.9 → 2.80.0-6ubuntu3.10` · libpcre2-8-0 `10.42-4ubuntu2.2` · libjson-c5 `0.17-1build1` · init-system-helpers (all) `1.66ubuntu1` |
+| Session | Present | libsystemd0 `255.4-1ubuntu8.18 → 255.4-1ubuntu8.19` · libudev1 `255.4-1ubuntu8.18 → 255.4-1ubuntu8.19` · polkitd `124-2ubuntu1.24.04.4` · dbus-user-session `1.14.10-4ubuntu4.2` |
+| Graphics and input | Present | libdrm2 `2.4.125-1ubuntu0.1~24.04.2` · libevdev2 `1.13.1+dfsg-1build1` · libxkbcommon0 `1.6.0-1build1` · xkb-data (all) `2.41-2ubuntu1.1` · libxcb1 `1.15-1ubuntu2` |
+| Fonts and terminal | Present | fontconfig-config `2.15.0-1.1ubuntu2` · libfontconfig1 `2.15.0-1.1ubuntu2` · libfreetype6 `2.13.2+dfsg-1ubuntu0.2` · ncurses-term (all) `6.4+20240113-1ubuntu2.2` · ncurses-base (all) `6.4+20240113-1ubuntu2.2` |
+| Terminal extras | Absent | libfcft4t64 `3.1.8-1.1build1` · libutf8proc3 `2.9.0-1build1` |
+| Driver options | Absent | libgl1 `1.7.0-1build1` · libglx-mesa0 `25.2.8-0ubuntu0.24.04.5` · mesa-vulkan-drivers `25.2.8-0ubuntu0.24.04.5` · mesa-va-drivers `25.2.8-0ubuntu0.24.04.5` |
+| Compatibility | Absent | xwayland `2:23.2.6-1ubuntu0.8` · seatd `0.8.0-1` · libwayland-egl1 `1.22.0-2.1build1` · libweston-13-0 `13.0.0-4build3` |
+| Build | Absent | libwayland-dev `1.22.0-2.1build1` · wayland-protocols (all) `1.45-1~ubuntu0.24.04.2` · libxkbcommon-dev `1.6.0-1build1` |
+| Helpers | Absent | sway-backgrounds (all) `1.9-1build2` · wmenu `0.1.6-1build2` · xdg-desktop-portal `1.18.4-1ubuntu2.24.04.3` · xdg-desktop-portal-wlr `0.7.1-1build2` · mako-notifier `1.8.0-2build2` |
+| Cursors | Absent | adwaita-icon-theme (all) `46.0-1` · dmz-cursor-theme (all) `0.4.5ubuntu1` · xcursor-themes (all) `1.0.6-0ubuntu1` · libxcursor1 `1:1.2.1-1build1` |
+| Accessibility | Absent | at-spi2-core `2.52.0-1build1` · libatspi2.0-0t64 `2.52.0-1build1` |
+
+### Independent APT transactions
+
+Each row ran separately with LC_ALL=C. Off used `apt-get -s --no-install-recommends install sway`
+with the requested names substituted for sway. On used `apt-get -s install sway`
+with the same substitution. **Every exit code was 0. Every row had zero upgrades,
+downgrades and removals, with 54 packages left unupgraded.** No solver conflicts.
+
+Count each Inst identity (name, architecture, exact selected version) once. No previous
+version appeared on an Inst line and there were no Remv lines. Conf counts matched
+new counts and were excluded from sums. Extra counts exclude explicit requests and
+include any selected recommendations. Sizes covered all 189 distinct identities across
+the matrix, with zero unknown. Sum exact-version Size in bytes and Installed-Size in KiB
+(1,024 bytes each) within each row. No prior sizes needed subtraction. These estimates
+exclude unchanged providers and predict neither network traffic after cache reuse nor
+actual disk usage, build artifacts, RAM or CPU.
+
+| ID | Requested packages | Recommends | New | Extra | Archive bytes | Installed delta KiB |
+|---|---|---|---:|---:|---:|---:|
+| A | sway | Off | 54 | 53 | 45,513,176 | 196,531 |
+| B | foot | Off | 8 | 7 | 1,215,206 | 3,285 |
+| C | sway foot | Off | 57 | 55 | 45,869,986 | 197,653 |
+| D | sway | On | 61 | 60 | 68,360,598 | 298,956 |
+| E | sway foot | On | 61 | 59 | 68,360,598 | 298,956 |
+| F | labwc | Off | 75 | 74 | 49,925,552 | 210,491 |
+| G | weston | Off | 146 | 145 | 111,698,202 | 381,206 |
+| H | alacritty | Off | 1 | 0 | 2,502,836 | 8,498 |
+| I | fonts-inter | Off | 1 | 0 | 5,192,836 | 21,107 |
+| J | fonts-inter-variable | Off | 1 | 0 | 399,574 | 861 |
+| K | fonts-jetbrains-mono | Off | 1 | 0 | 707,506 | 4,260 |
+| L | Variable Inter + JetBrains Mono | Off | 2 | 0 | 1,107,080 | 5,121 |
+| M | sway foot + both fonts in L | Off | 59 | 55 | 46,977,066 | 202,774 |
+
+### Minimal Sway · complete simulated selection A
+
+**Proposed T05 request remains sway alone with recommendations off.** Its 54 new
+packages would add an estimated 191.925 MiB from 43.405 MiB of archives. LLVM and
+Gallium alone account for 182,830 KiB installed. Each version below applies to the
+preceding comma-separated group. No installation took place.
+
+| Role (count) | Selected packages and versions |
+|---|---|
+| Compositor and helper (3) | libwlroots12t64 `0.17.1-2.1build1` · swaybg `1.2.0-2build2` · sway `1.9-1build2` |
+| Wayland and seat (4) | libwayland-client0, libwayland-cursor0, libwayland-server0 `1.22.0-2.1build1` · libseat1 `0.8.0-1` |
+| Mesa and GPU libraries (9) | libllvm20 `1:20.1.2-0ubuntu1~24.04.3` · mesa-libgallium, libgbm1, libegl-mesa0, libgl1-mesa-dri `25.2.8-0ubuntu0.24.04.5` · libvulkan1 `1.3.275.0-1build1` · libglvnd0, libegl1, libgles2 `1.7.0-1build1` |
+| Display and DRM (4) | libdisplay-info1 `0.1.1-2build1` · libpciaccess0 `0.17-3ubuntu0.24.04.3` · libdrm-intel1 `2.4.125-1ubuntu0.1~24.04.2` · libliftoff0 `0.4.1-1` |
+| Input (5) | libwacom-common (all), libwacom9 `2.10.0-2` · libinput-bin, libinput10 `1.25.0-1ubuntu3.7` · libmtdev1t64 `1.1.6-1.1build1` |
+| Text and layout (9) | fontconfig `2.15.0-1.1ubuntu2` · libdatrie1 `0.2.13-3build1` · libgraphite2-3 `1.3.14-2ubuntu0.24.04.1` · libharfbuzz0b `8.3.0-2ubuntu0.1` · libthai-data (all), libthai0 `0.1.29-2build1` · libpango-1.0-0, libpangoft2-1.0-0, libpangocairo-1.0-0 `1.52.1+ds-1ubuntu0.24.04.1` |
+| 2D and image data (4) | libpixman-1-0 `0.42.2-1build1` · libcairo2 `1.18.0-3build1` · libgdk-pixbuf2.0-common (all), libgdk-pixbuf-2.0-0 `2.42.10+dfsg-3ubuntu3.4` |
+| X client libraries (16) | libxcb-render0, libxcb-shm0, libxcb-dri3-0, libxcb-present0, libxcb-randr0, libxcb-sync1, libxcb-xfixes0, libxcb-composite0, libxcb-res0, libxcb-xinput0 `1.15-1ubuntu2` · libxrender1 `1:0.9.10-1.1ubuntu0.1` · libx11-xcb1 `2:1.8.7-1ubuntu0.1` · libxshmfence1 `1.3-1build5` · libxcb-ewmh2, libxcb-icccm4 `0.4.1-1.1build3` · libxcb-render-util0 `0.3.9-1build4` |
+
+Of Sway's 23 direct dependencies, ten were already present (polkitd, libc6, libevdev2,
+libglib2.0-0t64, libjson-c5, libpcre2-8-0, libsystemd0, libudev1, libxcb1 and
+libxkbcommon0). The other 13 plus 40 indirect packages and Sway give 54.
+Foot reuses init-system-helpers, libc6, libfontconfig1, libxkbcommon0 and ncurses-term.
+
+- **Overlap.** A and B share five new identities (libgraphite2-3, libharfbuzz0b,
+  libpixman-1-0, libwayland-client0 and libwayland-cursor0). The other 49 in A
+  are Sway-only relative to B. C exactly equaled their union. Foot after A adds only
+  foot, libfcft4t64 and libutf8proc3, or 356,810 archive bytes and 1,122 KiB installed.
+- **Recommendations.** D and E were identical. Relative to A they add seven packages
+  (22,847,422 bytes and 102,425 KiB). Beyond C they add sway-backgrounds, wmenu,
+  libgdk-pixbuf2.0-bin 2.42.10+dfsg-3ubuntu3.4 and mesa-vulkan-drivers.
+  Local depends data links the last two to GDK Pixbuf and libvulkan1 recommendations.
+  Suggestions such as swayidle, swaylock, portals, libwacom-bin and foot-themes stayed out.
+- **Alternatives.** Only F selected xwayland, with xserver-common and X11 utilities.
+  A includes X client libraries without an X server. G adds extensive multimedia,
+  PipeWire, FreeRDP and VNC libraries. H reuses existing libraries including automatic
+  libgcc-s1 14.2.0-4ubuntu2~24.04.2 (same candidate). Its single-package result
+  leaves GL and native Wayland runtime availability unresolved.
+- **Fonts.** DejaVu Sans and Mono files were present (automatic fonts-dejavu-core and
+  fonts-dejavu-mono 2.37-8, same candidates). No Inter or JetBrains matches appeared
+  in the inspected font locations. Fontconfig libraries and FreeType exist, fc-list
+  was absent. J saves 20,246 KiB installed versus I. L therefore uses J and K for
+  comparison only. M exactly equaled C plus L. Weight selection, hinting, fallback and
+  scaling remain untested. No font package belongs in A.
+
+### Activation, workload and readiness checks
+
+- **Already active.** SSH service and socket, Docker, containerd, logind and Polkit
+  stayed active at checks. Installed polkitd supplies a static system unit and a
+  PolicyKit1 D-Bus activation file. A adds no polkitd. Existing dbus-user-session
+  supplies user service and socket files. Their presence alone cannot establish activity.
+- **Seat.** libseat1 depends on seatd or logind. Installed automatic libpam-systemd
+  255.4-1ubuntu8.18 (candidate 255.4-1ubuntu8.19) provides logind. No transaction
+  selected seatd. Its service was absent. Confirm actual backend and device release in T05.
+- **New activation risks.** Inspect Foot server user units in B–E and M before use.
+  Check swaybg invocation in Sway configurations and XWayland startup in F. G's
+  libraries alone do not establish listeners. No row selected a display manager,
+  automatic login, portal, notification or clipboard daemon, locker, idle or power
+  manager, AT-SPI service, kernel update or replacement server package. Simulation
+  executes no maintainer scripts. Compare system and user services, sockets, timers,
+  D-Bus activation and idle processes before and after any authorized installation.
+- **Rendering.** A reuses DRM and XKB, adds Mesa DRI, GBM, EGL, GLES, Pixman,
+  Wayland, libseat and libinput. XKB evdev rules and US symbols existed. No standard
+  left_ptr file appeared under system icon themes and A adds no cursor theme.
+  Verify cursor visibility before accepting pointer behavior. Seek separate approval
+  for any missing resource. No device acquisition, rendering or scanout was tested.
+- **Integrity.** Before and after checks found identical dpkg status and APT extended
+  state digests, zero holds, no graphical session or display manager and a clean
+  guest checkout using Git with optional locks disabled. No server or network service
+  change was proposed for existing packages. No package, mark, service or configuration
+  change was made by the inspection. Recheck workload health after any future provisioning.
 
 ## Compositor decision matrix
 
@@ -394,8 +530,10 @@ optional client features and their unused crates together, retesting text and ac
 
 ## Proposed T05 experiment · owner approval required
 
-1. **Before any change**, recover VM access, verify versions, service and activation
-   baseline, installed/manual package inventory, free space and simulations above.
+1. **Before any change**, repeat the native policy and A simulation checks.
+   Preserve package versions, manual, automatic and held marks, service and activation
+   states, graphical configuration and free space. Stop for changed dependencies,
+   removals, upgrades, downgrades, unexpected activation or server impact.
    Preserve a working SSH connection and alternate local TTY. Obtain separate approval
    for the exact Sway-only transaction and rollback. No terminal, Rust integration,
    boot changes or hardware changes.
@@ -417,9 +555,12 @@ optional client features and their unused crates together, retesting text and ac
    unrelated workloads. Stop on loss of recovery, unsafe permissions, unexpected helpers,
    timeout, crash, broken input, residual state or service changes. Recover via alternate
    VT or existing SSH, targeting only identified trial resources.
-6. Compare package marks and service state with the inventory. Simulate removal of
-   newly introduced, unused packages only. Inspect reverse dependencies and require
-   approval before removal. Never blanket autoremove or delete existing configuration.
+6. Compare the actual transaction, marks, services and configuration with the saved
+   inventory. Removing Sway alone may leave dependencies and state. Protect all
+   pre-existing packages and any new ones now shared or needed by other workloads.
+   Only after provisioning, simulate removal of unused additions, review reverse
+   dependencies and obtain separate approval. Never blanket autoremove. Verify
+   service state, marks, configuration and space again after any authorized rollback.
 
 **Selection remains open.** Require reproducible T05 evidence of visible output,
 identified rendering, safe input, exit and recovery before choosing a compositor.
@@ -444,4 +585,4 @@ came from the corresponding crates.io package histories, including
 See also Noble [XKB source packages](https://packages.ubuntu.com/en/source/noble/libxkbcommon)
 and [Wayland protocol data](https://packages.ubuntu.com/noble/wayland-protocols).
 Some public endpoints timed out or required alternate Ubuntu locales. This review
-does not certify continuous link availability or substitute for the missing guest inventory.
+does not certify continuous link availability or future package availability.
