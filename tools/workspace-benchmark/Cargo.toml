@@ -1,0 +1,5 @@
+[package]
+name = "workspace-benchmark"
+version.workspace = true
+edition.workspace = true
+publish = false

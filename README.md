@@ -23,6 +23,10 @@ No arguments, `-h` or `--help` display help. Use `-V` or `--version` for the pac
 
 Run `bash scripts/audit-environment.sh` as an ordinary Linux user. The standalone T02 audit reports visible hardware, console, session and recovery information without starting graphics. Follow the [two-pass audit guide](docs/ENVIRONMENT_AUDIT.md) to compare SSH with the VirtualBox console.
 
+## Development benchmark
+
+Run `./scripts/benchmark.sh --quick` on Linux for a 15-second system sample. The independent T03 utility records development measurements before graphical provisioning. See [benchmarking](docs/BENCHMARKING.md) for prerequisites, coverage and interpretation.
+
 ## Local checks
 
 ```sh
@@ -33,7 +37,7 @@ cargo test --workspace --locked
 
 ## Repository guide
 
-The root Cargo workspace contains one executable in [crates/desktop-session](crates/desktop-session). Its `src/` holds the entry point, parser and unit tests. Its `tests/` runs the compiled CLI.
+The default workspace member is [crates/desktop-session](crates/desktop-session). Its `src/` holds the entry point, parser and unit tests. Its `tests/` runs the compiled CLI.
 
 - [Approved master specification](docs/PROJECT_MASTER_SPECIFICATION.md)
 - [Architecture and future boundaries](docs/ARCHITECTURE.md)

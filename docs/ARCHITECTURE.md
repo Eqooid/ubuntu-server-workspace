@@ -2,13 +2,17 @@
 
 ## T01 execution path
 
-The shell remains the primary interface. The virtual Cargo workspace has one binary package, `crates/desktop-session`. A small standard-library CLI establishes FR-02 and keeps help usable on a displayless host. There is no session state to store, supervise or share.
+The shell remains the primary interface. The default workspace member is `crates/desktop-session`. A small standard-library CLI establishes FR-02 and keeps help usable on a displayless host. There is no session state to store, supervise or share.
 
 1. `src/main.rs` reads native OS arguments and skips the executable name.
 2. `src/cli.rs` returns a help or version action, or the first unexpected OS string. No arguments select help. Exactly one recognized flag is allowed. Parsing performs no process I/O.
 3. The entry point writes help or the Cargo package version to stdout and returns 0. It escapes invalid input for stderr and returns 2. A failed stdout write returns 1.
 
 Unit tests exercise the parser. Integration tests run the executable without display or session variables. There are no graphical libraries, configuration files, services, readiness checks, terminal launches or session operations in this path.
+
+## Development tooling
+
+`tools/workspace-benchmark` is a separate, manually invoked development executable. It reads Linux counters during a bounded window, writes local evidence and exits. Neither package depends on the other. The production CLI never starts the observer.
 
 ## Approved direction for later tasks
 

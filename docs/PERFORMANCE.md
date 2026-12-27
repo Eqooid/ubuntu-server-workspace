@@ -48,3 +48,22 @@ stat -c %s target/$CARGO_BUILD_TARGET/debug/desktop-session target/$CARGO_BUILD_
 ```
 
 GNU time reports one invocation at hundredth-second wall-clock resolution. CPU times rounded to 0.00 s. Process launch, filesystem and virtualization costs affect this sample. Peak RSS is a process counter distinct from session PSS. No extrapolation or estimated desktop figures are supplied. Native GNU build figures are unavailable here. Physical hardware, host baseline, graphical startup, idle usage and session cleanup remain untested.
+
+## T01 native Ubuntu Server VM executable measurements
+
+The owner supplied this historical T01 acceptance evidence on 2026-12-27 for commit `35e81d7`. The VirtualBox guest ran Ubuntu Server 24.04.5 LTS, target `x86_64-unknown-linux-gnu`, Rust 1.101.0 and Cargo 1.101.0. These figures describe the application executable only.
+
+| Observation | Owner measurement |
+|---|---|
+| Debug / release executable | 4,768,768 / 453,928 bytes |
+| Peak RSS for `--help` / `--version` | 1,920 / 1,920 KiB |
+| GNU time elapsed | 0.00 s, below displayed resolution |
+| Approximate Cargo artifacts | 26 MiB total, 25 MiB debug, 504 KiB release |
+| Source and documentation excluding Git and build artifacts | Approximately 132 KiB |
+| Third-party Rust dependencies | 0 |
+| Passed checks | 6 unit tests, 5 integration tests, 9 manual CLI scenarios |
+| Remaining application processes observed | 0 |
+
+## T03 approved system baselines
+
+Pending independent review and target measurement. Record approved pre-graphical and installed CLI results separately with revision, environment, run IDs, coverage, overhead and limitations. Follow the [benchmark methodology](BENCHMARKING.md).

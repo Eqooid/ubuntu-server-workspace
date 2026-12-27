@@ -1,5 +1,6 @@
 [workspace]
-members = ["crates/desktop-session"]
+members = ["crates/desktop-session", "tools/workspace-benchmark"]
+default-members = ["crates/desktop-session"]
 resolver = "3"
 
 [workspace.package]

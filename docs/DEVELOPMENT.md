@@ -18,20 +18,26 @@ The compiled application needs an ordinary shell environment with compatible sys
 
 ## Workflow and local verification
 
-Read [the specification](PROJECT_MASTER_SPECIFICATION.md) and [agent instructions](../AGENTS.md). Confirm scope and expected behavior. Edit the single package in `crates/desktop-session`. Test parsing in `src/cli.rs` and observable behavior in `tests/cli.rs`. Run these commands from the virtual workspace root.
+Read [the specification](PROJECT_MASTER_SPECIFICATION.md) and [agent instructions](../AGENTS.md). Confirm scope and expected behavior. The default build selects the application in `crates/desktop-session`. Use `--workspace` to include the independent development tool in `tools/workspace-benchmark`. Run these commands from the virtual workspace root.
 
 ```sh
+cargo build --release --locked
+cargo build --release -p desktop-session --locked
+cargo build --release -p workspace-benchmark --locked
 cargo build --workspace --locked
 ./target/debug/desktop-session --help
 cargo test --locked -p desktop-session --bin desktop-session
 cargo test --locked -p desktop-session --test cli
 cargo fmt --all
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo build --workspace --release --locked
 env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE -u XDG_RUNTIME_DIR ./target/release/desktop-session -V
-cargo tree --workspace
+cargo tree --workspace --locked
+cargo metadata --locked --no-deps --format-version 1
+bash -n scripts/benchmark.sh
+./scripts/benchmark.sh --help
 git status --short
 git diff --check
 ```
@@ -41,6 +47,12 @@ Check both streams and exit codes against the [README](../README.md). Inspect un
 ## T02 environment audit
 
 Check syntax with `bash -n scripts/audit-environment.sh`. Run `bash scripts/audit-environment.sh` first through existing SSH access, then from a local virtual console in the same VM. Keep SSH open. Compare the terminal, seat, runtime directory and device access using the [audit procedure and findings template](ENVIRONMENT_AUDIT.md). Review findings privately before sharing. A completed report leaves graphical compatibility pending.
+
+## T03 benchmark verification
+
+Linux integration tests include one real 15-second quick run in an isolated temporary directory. For optimized verification, use `./scripts/benchmark.sh --quick` and inspect `benchmark-results/<run-id>/` using the [benchmark guide](BENCHMARKING.md). Run ShellCheck if already available. Keep generated evidence private and outside Git.
+
+Keep Bash scripts LF-only. The owner must stage the new launcher with `git add --chmod=+x scripts/benchmark.sh` and verify mode `100755` using `git ls-files --stage scripts/benchmark.sh`. Use `bash scripts/benchmark.sh --help` on checkouts lacking execute permission.
 
 ## Code and dependency review
 

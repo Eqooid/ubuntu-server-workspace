@@ -5,3 +5,7 @@ version = 4
 [[package]]
 name = "desktop-session"
 version = "0.1.0-dev"
+
+[[package]]
+name = "workspace-benchmark"
+version = "0.1.0-dev"
