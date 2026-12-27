@@ -47,7 +47,7 @@ stat -c %s target/$CARGO_BUILD_TARGET/debug/desktop-session target/$CARGO_BUILD_
 /usr/bin/time -v target/$CARGO_BUILD_TARGET/release/desktop-session --help
 ```
 
-GNU time reports one invocation at hundredth-second wall-clock resolution. CPU times rounded to 0.00 s. Process launch, filesystem and virtualization costs affect this sample. Peak RSS is a process counter distinct from session PSS. No extrapolation or estimated desktop figures are supplied. Native GNU build figures are unavailable here. Physical hardware, host baseline, graphical startup, idle usage and session cleanup remain untested.
+GNU time reports one invocation at hundredth-second wall-clock resolution. CPU times rounded to 0.00 s. Process launch, filesystem and virtualization costs affect this sample. Peak RSS is a process counter distinct from session PSS. No extrapolation or estimated desktop figures are supplied. This WSL run did not cover the native GNU build, physical hardware, host baseline, graphical startup, idle usage or session cleanup.
 
 ## T01 native Ubuntu Server VM executable measurements
 
@@ -64,6 +64,151 @@ The owner supplied this historical T01 acceptance evidence on 2026-12-27 for com
 | Passed checks | 6 unit tests, 5 integration tests, 9 manual CLI scenarios |
 | Remaining application processes observed | 0 |
 
-## T03 approved system baselines
+T03a native verification reproduced both T01 `desktop-session` executable sizes and both peak RSS values above, with zero third-party Rust dependencies. These checks found no size or peak RSS regression on the tested toolchain. Cargo artifact storage is separate from executable size.
 
-Pending independent review and target measurement. Record approved pre-graphical and installed CLI results separately with revision, environment, run IDs, coverage, overhead and limitations. Follow the [benchmark methodology](BENCHMARKING.md).
+## T03 — Approved pre-graphical CLI development reference
+
+The owner approved run `1798373770741656704-0` from the native Ubuntu verification on 2026-12-27 UTC. The measurements and hashes below come from that verification. This documentation update did not rerun the benchmark or rehash the private reports.
+
+| Reference | Value |
+|---|---|
+| Application / profile | `0.1.0-dev` / `baseline` |
+| Measured source revision | `8072c0a0438b0edecbe50c4c213814c040d9a97e` |
+| Benchmark executable | Native Linux release, 717,752 bytes |
+| Executable SHA-256 | `98b37e457f50d6479fda24aaf77866ad9565aec4335eb7e5efeeb2ad61c84238` |
+| Rust / Cargo | 1.101.0 / 1.101.0 |
+
+### Guest and measurement conditions
+
+| Component | Verified configuration |
+|---|---|
+| Guest | Ubuntu Server 24.04.5 LTS, Linux `6.8.0-155-generic`, x86_64 |
+| Virtualization | Oracle VirtualBox, 4 logical CPUs |
+| RAM | 4096 MiB allocated, 3915.2383 MiB visible |
+| Storage | ext4 root filesystem, swap disabled |
+| Graphics (T02 host inspection) | VBoxSVGA, 16 MiB video memory, 3D acceleration disabled |
+| Session | Remote SSH, display manager missing and inactive, 0 visible graphical sessions |
+| Uptime | 414.64 seconds at measurement, minimum 120 seconds |
+
+The owner independently confirmed an active local `tty1` session on `seat0` with type `tty`, `Remote=no`, `Active=yes`, both `DISPLAY` and `WAYLAND_DISPLAY` unset and no active display manager. The observed sessions were headless despite the configured default `graphical.target`.
+
+Docker, containerd, SSH, systemd-logind, ModemManager and udisks2 remained operational as existing guest workloads. No services were stopped, timers disabled, caches manually cleared or system settings changed for the run.
+
+### Procedure and sample quality
+
+The update notifier finished at 12:14:35 UTC, about 95 seconds before invocation. Final preflight at 12:15:10 UTC preceded 60 seconds of quiet settling. Following the [benchmark methodology](BENCHMARKING.md), the operator invoked the verified release binary directly from the workspace root without Cargo compilation.
+
+```sh
+./target/release/workspace-benchmark --baseline
+```
+
+The invocation ran from 12:16:10.726046 to 12:21:11.098920 UTC and exited with code 0. These timestamps include setup and reporting. Performance statistics use the sampling window below.
+
+| Sampling | Result |
+|---|---:|
+| Requested / measured duration | 300 / 300.005453 seconds |
+| Interval | 1 second |
+| Expected / observed / valid samples | 300 / 300 / 300 |
+| Invalid / missed / delayed over 100 ms | 0 / 0 / 0 |
+| Maximum deadline lateness | 52.2277 ms |
+| Scheduled process inventories every 5 seconds | 60/60 |
+
+### Guest CPU
+
+| Busy CPU or category | Percent of guest capacity |
+|---|---:|
+| Weighted busy CPU | 3.5565% |
+| Interval minimum / maximum | 2.2959% / 9.6257% |
+| Interval arithmetic mean | 3.5707% |
+| Interval median / nearest-rank P95 | 3.0769% / 7.9787% |
+| Mean user / system | 0.2236% / 3.3471% |
+| Mean idle / I/O wait / steal | 96.4113% / 0.0180% / 0.0000% |
+
+Across all four logical CPUs, 4,147 busy ticks out of 116,604 total ticks give `100 × 4147 / 116604 ≈ 3.5564817673%`, rounded to 3.5565%. The arithmetic mean weights each interval equally. The median and P95 describe the distribution of interval percentages. All guest workloads contribute to these figures.
+
+### Guest memory and scheduling
+
+| Metric | Result |
+|---|---:|
+| Total visible RAM | 3915.2383 MiB |
+| Mean available RAM | 3439.8317 MiB |
+| Mean estimated unavailable RAM | 475.4065 MiB |
+| Mean free RAM | 3186.8481 MiB |
+| Mean cached RAM | 438.2538 MiB |
+| Swap used | 0 MiB |
+| Mean visible processes / threads | 132.5167 / 206.8000 |
+| Context switches per second | 207.696 |
+
+Estimated unavailable memory is `MemTotal - MemAvailable` before rounding. It includes the operating system, kernel, services, other workloads and observer. It cannot establish application memory consumption or desktop budget compliance.
+
+Process and thread counts came from the five-second inventories. Despite complete mandatory sampling, ordinary-user permissions limited PSS visibility to three readable processes at each boundary snapshot. Unavailable counters stayed missing.
+
+### Observer overhead
+
+| Observer metric | Measured | Development target |
+|---|---:|---:|
+| Average CPU, one logical CPU | 0.2067% | ≤0.5% |
+| Peak RSS | 2.492 MiB | ≤16 MiB |
+| Mean / P95 sampled RSS | 2.4189 / 2.4844 MiB | — |
+| Benchmark processes remaining after exit | 0 | 0 |
+
+Observer CPU uses one logical CPU as its denominator. The observer window lasted 300.011159 seconds, extending 5.706 ms beyond the 300.005453-second system window to include the final scheduled collection. It excludes compilation, initial environment setup, post-window inventory, report serialization and file writes. The system measurements retain observer overhead. Observer targets are separate from desktop CPU and PSS budgets.
+
+### Preserved runs
+
+| Run | Run ID | Classification |
+|---|---|---|
+| Automated quick | `1798371767422308391-0` | Automated verification |
+| Automated standard | `1798371794780954363-0` | Development measurement |
+| Initial baseline | `1798371892450232914-0` | Qualified development evidence |
+| Owner quick smoke test | `1798373185653536324-0` | Owner smoke test |
+| Stabilized baseline | `1798373770741656704-0` | Approved pre-graphical CLI development reference |
+
+### Initial qualified baseline
+
+Scheduled `apt-daily.service` activity overlapped approximately the first 36 seconds of the initial baseline. The run remains available as qualified evidence and is excluded from the approved reference.
+
+| Initial measurement | Result |
+|---|---:|
+| Duration | 300.001626 seconds |
+| Valid / invalid / missed / delayed samples | 300 / 0 / 0 / 1 |
+| Maximum deadline lateness | 692.7686 ms |
+| Median / P95 busy CPU | 3.3079% / 27.6056% |
+| Mean available / estimated unavailable RAM | 3408.1125 / 507.1258 MiB |
+| Observer CPU, one logical CPU / peak RSS | 0.2233% / 2.500 MiB |
+
+| Scheduled samples | Busy ticks | Total ticks | Weighted busy CPU |
+|---|---:|---:|---:|
+| First 36 | 3,341 | 12,793 | 26.1158% |
+| Remaining 264 | 3,862 | 102,538 | 3.7664% |
+| All 300 | 7,203 | 115,331 | 6.2455% |
+
+Summing each counter across both segments before division reproduces the full-run percentage. Both baselines used the same implementation. Differences in workload, uptime and cache conditions limit direct comparison and preclude attributing the lower CPU result to a code optimization.
+
+### Reference evidence and verification
+
+The stabilized report contained 69,975 bytes. The effective user owned the directory (mode `0700`) and files (mode `0600`). Native verification found the earlier reports unchanged. Raw reports remain private outside version control.
+
+| File | Bytes | Recorded SHA-256 |
+|---|---:|---|
+| `environment.txt` | 2,034 | `3e4427e1296d6e6cbe55d573aef581eb9b76caa792cf9dfeba2b723dc4583c19` |
+| `samples.csv` | 62,829 | `81ec4055d2a4da387657d7d6e14a0013563d56934c37fdaccd15c1d86da10163` |
+| `summary.md` | 5,112 | `e61ea7b8769d4588d6f3cb2a6e2592a274df1e69fabfe320dd7990d920e53f67` |
+
+Native Ubuntu compilation, rustfmt, Clippy without warnings, production CLI regression, secure fallback storage, Git executable modes and the owner's manual smoke test all passed. ShellCheck was unavailable.
+
+| Automated tests | Unit passed | Integration passed | Failed |
+|---|---:|---:|---:|
+| `desktop-session` | 6 | 5 | 0 |
+| `workspace-benchmark` | 13 | 9 | 0 |
+| Total | 19 | 14 | 0 |
+
+All 33 tests passed. Independent native validation covered 300 stabilized rows, 33 CSV columns and 28 summary metrics. Checks included sampling completeness, aggregate CPU counters, memory and swap calculations, nearest-rank P95 and aggregate context-switch rate. No unexplained discrepancies were reported.
+
+### Limitations and pending measurements
+
+- Results apply to this VirtualBox guest. Windows host workload was not independently measured. Full system journal access was restricted. Available evidence identified no significant maintenance overlap during the stabilized run. Routine sysstat collection occurred without a coincident delayed deadline.
+- CPU tick resolution limits short-interval precision. The CSV alone cannot fully reconstruct aggregate observer CPU ticks. Ordinary-user PSS coverage limits attribution.
+- Approval covers only the pre-graphical development reference. Physical hardware validation, graphical measurements and formal release qualification remain pending.
+
+After authorized graphical provisioning, capture a separate installed CLI baseline to measure installation impact. Compare active desktop sessions against matched installed CLI conditions using the PSS accounting above. Measure shutdown time, then check residual resources immediately after exit and again after 60 seconds. Retain anomalies and failed runs. T11 covers repeated lifecycle trials. Formal evaluation requires at least five independent full cycles under the [benchmark methodology](BENCHMARKING.md) and [specification §§13, 18.2 and 23](PROJECT_MASTER_SPECIFICATION.md).
