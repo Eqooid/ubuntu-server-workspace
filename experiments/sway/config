@@ -1,0 +1,7 @@
+swaynag_command -
+swaybg_command -
+xwayland disable
+
+# Direct exit is only for this empty, disposable session.
+bindsym Mod4+Shift+e exit
+bindsym Control+Mod1+Shift+q exit
