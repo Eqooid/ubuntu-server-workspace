@@ -75,10 +75,23 @@ Test direct execution on Linux when available using a documented invocation with
 
 ## Native verification
 
+### T06 diagnostics after GitHub review
+
+Use a separately authorized native Ubuntu Server 24.04 x86_64 checkout. Keep an existing SSH connection open. Use the same ordinary account and revision for both runs. Build with `cargo build --release --locked -p desktop-session`. Record the Git revision, toolchain, executable size and exit status. Keep sensitive machine details private.
+
+1. From SSH, run `./target/release/desktop-session check` followed immediately by `echo "$?"`. Expect status 1 and a diagnostic on stderr, including when the same account holds DRM permissions through another login.
+2. Sign in directly on a local text VT. Compare `tty`, `cat /sys/class/tty/tty0/active`, `loginctl show-session self` and `loginctl show-seat <seat>` using the seat reported for this login. Confirm the expected private runtime directory, DRM primary, display, input and installed Sway executable with the [audit guide](ENVIRONMENT_AUDIT.md).
+3. Run the same check in the foreground. Expect status 0 and a report on stdout when required evidence is present. Repeat with `</dev/null` to verify independence from standard input. Review warnings and investigate failures without changing device permissions.
+4. Run `env -u XDG_RUNTIME_DIR ./target/release/desktop-session check` and expect status 1. Run `./target/release/desktop-session check extra` and expect 2. Verify help and version still return 0. Confirm the original console, SSH and independent workloads remain available.
+
+Do not launch graphics for this procedure. Actual renderer, KMS, input and compositor startup require separate verification.
+
+### Outstanding qualification
+
 Check the [T05 decision and NV01 obligations](SWAY_EXPERIMENT.md) before relying on graphical behavior. Run the relevant native checks under separate authorization when a task depends on unresolved hardware behavior. All NV01 items are required before final release qualification. T11 and the existing release gates still apply.
 
 ## Code and dependency review
 
 Write clear English and idiomatic safe Rust. Keep parsing separate from I/O, return expected errors explicitly and avoid panics on external input. Use native arguments, escape diagnostics and keep changes focused.
 
-T01 uses only the standard library, including for tests. Keep Cargo.lock under version control and let Cargo generate it. Later dependencies need separate approval and the review in specification §8. Explain alternatives, source, maintenance, license, security, default features, transitive cost, binary size, runtime impact and removal. Review lockfile changes alongside the manifest.
+T06 uses only the Rust standard library, including for tests. See [security boundaries](SECURITY.md) for the Ubuntu utilities used by diagnostics. Keep Cargo.lock under version control and let Cargo generate it. Later dependencies need separate approval and the review in specification §8. Explain alternatives, source, maintenance, license, security, default features, transitive cost, binary size, runtime impact and removal. Review lockfile changes alongside the manifest.

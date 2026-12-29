@@ -4,6 +4,7 @@ use std::ffi::OsString;
 pub enum Action {
     Help,
     Version,
+    Check,
 }
 
 pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Action, OsString> {
@@ -14,6 +15,7 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Action, OsStrin
     let action = match first.to_str() {
         Some("--help" | "-h") => Action::Help,
         Some("--version" | "-V") => Action::Version,
+        Some("check") => Action::Check,
         _ => return Err(first),
     };
 
@@ -55,7 +57,7 @@ mod tests {
 
     #[test]
     fn rejects_the_first_unexpected_argument() {
-        for flag in ["-h", "--help", "-V", "--version"] {
+        for flag in ["-h", "--help", "-V", "--version", "check"] {
             let args = [flag, "extra", "more"].into_iter().map(OsString::from);
             assert_eq!(parse(args), Err("extra".into()));
         }

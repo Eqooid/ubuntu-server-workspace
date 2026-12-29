@@ -2,16 +2,16 @@
 
 ## T05 and NV01 decisions
 
-The owner approved conditional closure as the strategy for T05. One supervised
+The owner conditionally accepted T05.8. One supervised
 VirtualBox session demonstrated visible output and return to the CLI with
-Pixman. **T05.8 still requires explicit owner acceptance.** The owner conditionally
+Pixman. The owner also conditionally
 accepted NV01 after two standalone sessions on physical Intel hardware. Sway
 remains the leading compositor candidate. Release qualification remains open.
 
 Separately approved work may proceed on non-graphical architecture, Rust core
 functionality, CLI behavior, readiness diagnostics and testable lifecycle logic.
 The current [0.1.0-dev CLI](../crates/desktop-session/src/main.rs) handles help,
-version and errors. It does not launch Sway.
+version, read-only readiness checks and errors. It does not launch Sway.
 
 | Work | Disposition |
 |---|---|
@@ -24,8 +24,8 @@ version and errors. It does not launch Sway.
 | T05.6 Runtime cleanup and headless recovery | Accepted with documented limitations |
 | T05.6a Controlled repeatability and cleanup | VM repeat paused before launch. Two physical sessions recorded under NV01 |
 | T05.7 Experiment documentation | Pending independent review |
-| T05.8 Conditional closure review | Pending explicit owner acceptance |
-| T06 Runtime readiness diagnostics | Pending separate owner authorization. Work has not started |
+| T05.8 Conditional closure review | Conditionally accepted by the project owner. Outstanding qualification requirements remain mandatory |
+| T06 Runtime readiness diagnostics | Implementation authorized. Review and native verification pending |
 | NV01 Native Linux hardware qualification | Conditionally accepted by the project owner. Outstanding checks remain mandatory |
 
 ## Historical VirtualBox evidence and environment
@@ -203,7 +203,7 @@ activation, automatic repair or escalation, runtime cloud dependency or addition
 production dependencies.
 
 T02 and T05 showed why DRM permissions alone cannot establish eligibility.
-Future readiness logic must independently check local session identity,
+Readiness diagnostics independently check local session identity,
 foreground VT, seat association, remote status, ownership, private runtime
 directory and conflicts. The checkout included group-writable directories
 and configuration. Before automated launch, establish trusted ownership,

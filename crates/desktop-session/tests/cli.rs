@@ -27,6 +27,10 @@ fn headless_help_is_the_default() {
 Lightweight, on-demand Linux desktop session manager.
 
 Usage: desktop-session [OPTIONS]
+       desktop-session check
+
+Commands:
+  check            Check local session readiness without starting graphics
 
 Options:
   -h, --help       Display help information
@@ -63,6 +67,63 @@ fn rejects_unknown_and_combined_arguments() {
     }
     assert_error(&["--help".as_ref(), "extra".as_ref()], "extra");
     assert_error(&["-V".as_ref(), "--help".as_ref()], "--help");
+    assert_error(&["check".as_ref(), "--help".as_ref()], "--help");
+    assert_error(&["check".as_ref(), "check".as_ref()], "check");
+    assert_error(&["--check".as_ref()], "--check");
+}
+
+#[test]
+fn check_cannot_be_made_ready_by_session_hints() {
+    let output = Command::new(env!("CARGO_BIN_EXE_desktop-session"))
+        .arg("check")
+        .env_remove("XDG_RUNTIME_DIR")
+        .env("XDG_SESSION_ID", "123")
+        .env("XDG_SESSION_TYPE", "tty")
+        .env("XDG_VTNR", "3")
+        .env("XDG_SEAT", "seat0")
+        .env("SSH_CONNECTION", "private-value\n[PASS]")
+        .env("WAYLAND_DISPLAY", "private-value")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let report = String::from_utf8(output.stderr).unwrap();
+    assert!(!report.contains("private-value"));
+    assert!(!report.contains('\x1b'));
+    #[cfg(target_os = "linux")]
+    assert!(report.contains("[FAIL] XDG_RUNTIME_DIR"));
+    #[cfg(not(target_os = "linux"))]
+    assert!(report.contains("[FAIL] Unsupported platform"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn stale_wayland_files_do_not_establish_a_session_or_get_removed() {
+    use std::fs;
+    use std::os::unix::fs::DirBuilderExt;
+
+    let dir = std::env::temp_dir().join(format!("desktop-session-check-{}", std::process::id()));
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let mut check = Command::new(env!("CARGO_BIN_EXE_desktop-session"));
+    check.arg("check").env("XDG_RUNTIME_DIR", &dir);
+    let before = check.output().unwrap();
+    let stale = dir.join("wayland-99.lock");
+    fs::write(&stale, "12345").unwrap();
+    let output = check
+        .env("WAYLAND_DISPLAY", "wayland-99")
+        .env("XDG_SESSION_TYPE", "wayland")
+        .env("DISPLAY", ":99")
+        .output()
+        .unwrap();
+    assert_eq!(fs::read(&stale).unwrap(), b"12345");
+    fs::remove_file(stale).unwrap();
+    fs::remove_dir(dir).unwrap();
+    let report =
+        |result: Output| String::from_utf8([result.stdout, result.stderr].concat()).unwrap();
+    let after = report(output);
+    assert!(after.contains("[PASS] Private runtime directory"));
+    let conflict = "Graphical session already present";
+    assert_eq!(report(before).contains(conflict), after.contains(conflict));
 }
 
 #[test]

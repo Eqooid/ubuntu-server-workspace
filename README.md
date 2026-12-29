@@ -2,9 +2,9 @@
 
 [Eqooid/ubuntu-server-workspace](https://github.com/Eqooid/ubuntu-server-workspace) develops a lightweight desktop for x86_64 Ubuntu Server 24.04 LTS. The server boots to a shell and independent workloads continue without a desktop.
 
-**T01 · 0.1.0-dev** provides a headless command-line foundation. It displays help and version information, diagnoses invalid arguments and exits. It cannot start a graphical session. This is a development build with no production or hardware certification. Licensing remains undecided.
+**T06 · 0.1.0-dev** provides help, version information and read-only session readiness diagnostics. It cannot start a graphical session. This is a development build with no production or hardware certification. Licensing remains undecided.
 
-The planned v0.1.0 release adds manual startup from a local console, readiness checks, an existing Wayland compositor, terminal access, one native Rust window and clean return to the shell. Specific graphical tools still need evaluation.
+The planned v0.1.0 release adds manual startup from a local console, an existing Wayland compositor, terminal access, one native Rust window and clean return to the shell.
 
 ## Build and run
 
@@ -15,9 +15,26 @@ cargo build --workspace --locked
 cargo build --workspace --release --locked
 ./target/release/desktop-session
 ./target/release/desktop-session --version
+./target/release/desktop-session check
 ```
 
-No arguments, `-h` or `--help` display help. Use `-V` or `--version` for the package version. Successful commands write to stdout and exit 0. Unknown or extra arguments produce a diagnostic on stderr and exit 2.
+No arguments, `-h` or `--help` display help. Use `-V` or `--version` for the package version.
+
+## Runtime readiness
+
+Run `desktop-session check` in the foreground as an ordinary user on the active local virtual terminal (VT). You can run diagnostics over SSH, but a remote session cannot qualify, even with graphics device permissions.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Help, version or all required checks succeeded. Output goes to stdout. |
+| 1 | A required check failed or could not be verified, the platform is unsupported, or output failed. Diagnostics go to stderr. |
+| 2 | Unknown or extra argument. A usage diagnostic goes to stderr. |
+
+The report stays on one stream. `[PASS]` and `[WARN]` allow success. `[FAIL]` and `[UNKNOWN]` block readiness. Follow the indicated next step and rerun the check. No installation, repair or graphical startup occurs.
+
+The check requires x86_64 Ubuntu 24.04, matching non-root IDs, an active local logind text session on the foreground VT, a graphical seat without a detected conflict, a private accessible `XDG_RUNTIME_DIR`, seat-associated primary DRM and input devices, and executable `/usr/bin/sway`. Confirmed disconnection of all known outputs blocks readiness. Missing connector information or a missing render node produces a warning. Logind can mediate device access without direct input permissions.
+
+A pass is a snapshot. Renderer, modesetting, input operation and compositor startup remain unverified. See [inspection details](docs/ARCHITECTURE.md) and [native verification](docs/DEVELOPMENT.md#native-verification).
 
 ## Environment audit
 
