@@ -209,10 +209,30 @@ All 33 tests passed. Independent native validation covered 300 stabilized rows, 
 
 - Results apply to this VirtualBox guest. Windows host workload was not independently measured. Full system journal access was restricted. Available evidence identified no significant maintenance overlap during the stabilized run. Routine sysstat collection occurred without a coincident delayed deadline.
 - CPU tick resolution limits short-interval precision. The CSV alone cannot fully reconstruct aggregate observer CPU ticks. Ordinary-user PSS coverage limits attribution.
-- Approval covers only the pre-graphical development reference. Physical hardware validation, graphical measurements and formal release qualification remain pending.
+- T03 approval covers only the pre-graphical VM reference. Physical measurements are recorded separately under NV01.
 
-## T05.3 — Deferred to native Linux hardware
+## T05.3 — VirtualBox timing incidents
 
 The two installed CLI attempts yielded 292/300 and 277/300 valid samples. Both are diagnostic only. See the [Sway experiment and NV01](SWAY_EXPERIMENT.md) for the timing incidents and outstanding measurements. T03 remains the historical VM reference. Differences between that VM and a native machine cannot establish a code optimization.
 
-On native hardware, capture a clean pre-graphical baseline and a separate installed CLI baseline after authorized provisioning. Compare active desktop sessions against matched installed CLI conditions using the PSS accounting above. Measure shutdown time, then check residual resources immediately after exit and again after 60 seconds. Retain anomalies and failed runs. T11 covers repeated lifecycle trials. Formal evaluation requires at least five independent full cycles under the [benchmark methodology](BENCHMARKING.md) and [specification §§13, 18.2 and 23](PROJECT_MASTER_SPECIFICATION.md).
+## NV01 standalone Sway
+
+The owner conditionally accepted [NV01](SWAY_EXPERIMENT.md) after two standalone sessions on the physical Intel Core i5-10300H host with Intel UHD Graphics.
+
+| Condition | Measurement | Result |
+|---|---|---:|
+| Pre-graphical CLI | Duration / valid samples | 300.0003 s / 300/300 |
+| Pre-graphical CLI | Invalid / missed / delayed samples | 0 / 0 / 0 |
+| Pre-graphical CLI | Weighted system CPU | 0.0467% |
+| Pre-graphical CLI | Available / estimated unavailable RAM | 7272.94 / 534.00 MiB |
+| Pre-graphical CLI | Observer CPU, one logical CPU / peak RSS | 0.1633% / 2.508 MiB |
+| Standalone Sway | Valid idle samples | 300/300 |
+| Standalone Sway | Compositor idle CPU | 0.00% at measurement resolution |
+| Standalone Sway | Compositor idle PSS | 84.89 MiB |
+| Standalone Sway | Observer CPU, one logical CPU | 0.4316% |
+
+The completed CLI measurements were recovered and verified after an SSH interruption. The original exit status was unavailable. The available evidence lacks a post-installation CLI baseline, so no matched comparison or installation delta is reported.
+
+Sway's idle PSS exceeded the 60 MiB optimization target and stayed below the 100 MiB review threshold. The compositor logs reported startup times of 1.562 s and 0.180 s. Full desktop resource use and end-to-end startup and shutdown times remain unverified.
+
+T11 still requires at least five independent full cycles. Compare each desktop run against matched installed CLI conditions using the accounting above. Measure shutdown separately and check residual resources immediately and after 60 seconds. Retain anomalies and failed runs under the [benchmark methodology](BENCHMARKING.md) and [specification §§13, 18.2 and 23](PROJECT_MASTER_SPECIFICATION.md).

@@ -1,11 +1,12 @@
 # T05 — Standalone Sway experiment
 
-## Conditional closure with deferred native validation
+## T05 and NV01 decisions
 
 The owner approved conditional closure as the strategy for T05. One supervised
 VirtualBox session demonstrated visible output and return to the CLI with
-Pixman. **T05.8 still requires explicit owner acceptance.** Hardware compatibility,
-production readiness, performance compliance and v0.1.0 qualification remain open.
+Pixman. **T05.8 still requires explicit owner acceptance.** The owner conditionally
+accepted NV01 after two standalone sessions on physical Intel hardware. Sway
+remains the leading compositor candidate. Release qualification remains open.
 
 Separately approved work may proceed on non-graphical architecture, Rust core
 functionality, CLI behavior, readiness diagnostics and testable lifecycle logic.
@@ -16,21 +17,21 @@ version and errors. It does not launch Sway.
 |---|---|
 | T05.1 Recovery preparation | Accepted |
 | T05.2 Minimal Sway provisioning | Accepted |
-| T05.3 Installed CLI and graphical performance qualification | Deferred to native Linux hardware |
+| T05.3 Installed CLI and graphical performance qualification | VM attempts diagnostic only. See NV01 for standalone results |
 | T05.4 Isolated Sway configuration | Accepted for this limited experiment |
 | T05.4a Pixman validation | Accepted for the tested environment |
 | T05.5 First controlled Sway launch | Accepted with observations |
 | T05.6 Runtime cleanup and headless recovery | Accepted with documented limitations |
-| T05.6a Controlled repeatability and cleanup | Deferred to native Linux hardware. Paused before launch |
+| T05.6a Controlled repeatability and cleanup | VM repeat paused before launch. Two physical sessions recorded under NV01 |
 | T05.7 Experiment documentation | Pending independent review |
 | T05.8 Conditional closure review | Pending explicit owner acceptance |
 | T06 Runtime readiness diagnostics | Pending separate owner authorization. Work has not started |
-| NV01 Native Linux hardware qualification | Mandatory deferred verification across the roadmap |
+| NV01 Native Linux hardware qualification | Conditionally accepted by the project owner. Outstanding checks remain mandatory |
 
-## Evidence and environment
+## Historical VirtualBox evidence and environment
 
 T05.7 verified the committed configuration and implementation boundaries in the
-repository. All runtime data below is historical. Sources include the owner's
+repository. Sources for the VirtualBox trial include the owner's
 console observations, guest measurements, the earlier private Sway log review,
 T05.6 SSH inspection and subsequent owner-supplied incident records. T05.7
 did not access the VM or reproduce the trial. Guest observations apply only
@@ -93,7 +94,7 @@ Those diagnostics do not establish a configuration parser rejection.
 
 The owner separately approved process-local Pixman validation, which returned
 0, and Pixman for the first graphical launch. No permanent override was added.
-Automatic selection and production fallback policy remain unqualified.
+Automatic selection failed in this guest. Production fallback policy remains open.
 
 **Historical command only.** The owner ran the following from the reviewed
 repository root with output redirected to a private log. Reuse requires fresh
@@ -118,7 +119,7 @@ The owner saw the display and a moving pointer with slight intermittent
 stuttering. Switching to tty2 and returning to tty1 worked. The log recorded
 DRM pause and resume. Independent SSH remained responsive. The owner confirmed
 that Ctrl+Alt+Shift+Q exited Sway with status 0 and the local CLI worked.
-Super+Shift+E was registered but keyboard delivery remains untested.
+Super+Shift+E was registered but keyboard delivery was untested in the VM.
 
 Debug messages showed cursor format and buffer failures followed by software
 cursor fallback. The scheduling priority request also failed. Neither finding
@@ -190,7 +191,7 @@ Both are diagnostic only. T03 remains the approved historical pre-graphical VM
 reference. Comparing that VM to a native machine cannot demonstrate a code
 optimization. Installed CLI qualification, graphical idle behavior, CPU overhead,
 RAM and PSS budgets, startup and shutdown performance, acceleration and
-long-duration stability remain unqualified.
+long-duration stability remain unqualified in the VM.
 
 ## Architecture and trust boundaries
 
@@ -209,7 +210,7 @@ and configuration. Before automated launch, establish trusted ownership,
 group membership and write access throughout the path under the
 [security boundaries](SECURITY.md).
 
-## Findings register
+## VirtualBox findings register
 
 | ID | Finding | Classification |
 |---|---|---|
@@ -231,28 +232,45 @@ group membership and write access throughout the path under the
 
 ## NV01 — Native Linux Hardware Qualification
 
-NV01 is a mandatory cross-cutting obligation before final release qualification.
-Perform relevant checks earlier when a task depends on unresolved native
-behavior. All items require physical Linux evidence. No VM observation counts
-as a native pass. This decision authorizes no Ubuntu installation, disk formatting,
-hardware provisioning or changes to a future laptop.
+**Conditionally accepted by the project owner for standalone Sway.** All NV01
+items still require physical evidence before release. VirtualBox results cannot
+fill gaps. Check unresolved behavior before work that depends on it. This
+decision authorizes no further provisioning or system changes.
+
+The physical host ran Ubuntu Server 24.04.5 LTS with kernel `6.8.0-139-generic`,
+an Intel Core i5-10300H and 8 GB of physical RAM. Intel UHD Graphics used
+`i915` with a DRM render node available. Installing Sway `1.9-1build2` added
+54 packages, upgraded two approved X11 client libraries and removed none.
+No display manager or full desktop environment was installed.
+
+In both sessions Sway automatically selected hardware-accelerated GLES2
+with Mesa iris on Intel UHD. The internal eDP display used the 1920x1080
+mode at 120.002 Hz. Keyboard, pointer and alternate TTY switching worked. The first
+session logged a libinput timing warning. A temporary observer helper issue
+was corrected before the second run. See the [native measurements](PERFORMANCE.md#nv01-standalone-sway)
+for the CLI baseline, idle results and startup timings.
+
+Ctrl+Alt+Shift+Q and Super+Shift+E each exited Sway with status 0 and returned
+to the original shell. Immediate and approximately 60-second cleanup checks
+passed within available visibility. No graphical processes or sockets remained
+visible. SSH and the observed existing services continued operating.
 
 | ID | Objective | Minimum evidence | Prerequisite | Status |
 |---|---|---|---|---|
-| NV01.1 | Inventory native hardware | CPU, memory, GPU, firmware, kernel, drivers and displays | Authorized physical host access | Pending |
-| NV01.2 | Establish clean Ubuntu Server baseline | Pre-graphics CLI samples, services, workloads and recovery paths | NV01.1 and clean server installation | Pending |
-| NV01.3 | Verify dependency installation | Simulation, approved transaction, actual package and service changes, storage delta | NV01.2 and separate installation approval | Pending |
-| NV01.4 | Verify GPU and DRM/KMS compatibility | Device and driver inventory, seat access, connector, mode and visible output | NV01.3 and eligible local console | Pending |
-| NV01.5 | Test automatic renderer selection | Override-free diagnostics, selected renderer and exit status | NV01.4 and reviewed configuration | Pending |
-| NV01.6 | Establish acceleration and software fallback | Identify actual accelerated and software paths, record presentation and failure outcomes | NV01.5 and approved fallback tests | Pending |
-| NV01.7 | Verify graphical lifecycle | Record manual start, process tree, usable display, input, VT return, exit and status | NV01.4–6 and recovery access | Pending |
-| NV01.8 | Deliver both exit shortcuts | Separate supervised runs with each key sequence, shell return and exit code | NV01.7 and local keyboard access | Pending |
-| NV01.9 | Verify immediate and approximately +60-second cleanup | Timestamp actual exit and both observations, record elapsed times, processes, sockets, locks, files and device holders | NV01.7 and pre-launch inventory | Pending |
-| NV01.10 | Prove shell continuity | Compare shell PID, terminal, foreground VT and session ID before and after each run | NV01.7 with pre-launch identifiers | Pending |
-| NV01.11 | Verify independent workloads | Compare service timestamps, workload identity, health, restarts and responsiveness before, during and after | NV01.2 and authorized workload visibility | Pending |
-| NV01.12 | Qualify idle CPU and RAM | Matched installed CLI and desktop samples, aggregate CPU and PSS, missing counters and budget results | NV01.2–3, NV01.7 and full session components | Pending |
-| NV01.13 | Verify repeated start/stop stability | Independent cycle records, startup and shutdown timings, failures and residuals | NV01.7–12 and repeatable conditions | Pending |
-| NV01.14 | Verify headless recovery | CLI boot, no automatic graphics, working shell, alternate VT, SSH and workload survival after exit and recovery cases | NV01.9–11 and separately authorized recovery tests | Pending |
+| NV01.1 | Inventory native hardware | CPU, memory, GPU, firmware, kernel, drivers and displays | Authorized physical host access | Partial. Firmware details unavailable |
+| NV01.2 | Establish clean Ubuntu Server baseline | Pre-graphics CLI samples, services, workloads and recovery paths | NV01.1 and clean server installation | Baseline verified from recovered samples. Exit status unavailable |
+| NV01.3 | Verify dependency installation | Simulation, approved transaction, actual package and service changes, storage delta | NV01.2 and separate installation approval | Transaction verified. Storage delta unavailable |
+| NV01.4 | Verify GPU and DRM/KMS compatibility | Device and driver inventory, seat access, connector, mode and visible output | NV01.3 and eligible local console | Verified on Intel UHD and internal eDP |
+| NV01.5 | Test automatic renderer selection | Override-free diagnostics, selected renderer and exit status | NV01.4 and reviewed configuration | Verified in both sessions |
+| NV01.6 | Establish acceleration and software fallback | Identify actual accelerated and software paths, record presentation and failure outcomes | NV01.5 and approved fallback tests | Partial. Hardware acceleration verified, native software fallback untested |
+| NV01.7 | Verify graphical lifecycle | Record manual start, process tree, usable display, input, VT return, exit and status | NV01.4–6 and recovery access | Normal start and exit verified twice |
+| NV01.8 | Deliver both exit shortcuts | Separate supervised runs with each key sequence, shell return and exit code | NV01.7 and local keyboard access | Both shortcuts verified across separate sessions |
+| NV01.9 | Verify immediate and approximately +60-second cleanup | Timestamp actual exit and both observations, record elapsed times, processes, sockets, locks, files and device holders | NV01.7 and pre-launch inventory | Passed at both checks within available visibility |
+| NV01.10 | Prove shell continuity | Compare shell PID, terminal, foreground VT and session ID before and after each run | NV01.7 with pre-launch identifiers | Original shell verified after both exits |
+| NV01.11 | Verify independent workloads | Compare service timestamps, workload identity, health, restarts and responsiveness before, during and after | NV01.2 and authorized workload visibility | SSH and observed services preserved. Broader workload health unverified |
+| NV01.12 | Qualify idle CPU and RAM | Matched installed CLI and desktop samples, aggregate CPU and PSS, missing counters and budget results | NV01.2–3, NV01.7 and full session components | Partial. Standalone idle measured, full desktop comparison pending |
+| NV01.13 | Verify repeated start/stop stability | Independent cycle records, startup and shutdown timings, failures and residuals | NV01.7–12 and repeatable conditions | Two successful standalone cycles. Formal trials pending |
+| NV01.14 | Verify headless recovery | CLI boot, no automatic graphics, working shell, alternate VT, SSH and workload survival after exit and recovery cases | NV01.9–11 and separately authorized recovery tests | Normal return, alternate TTY and SSH verified. Exceptional recovery pending |
 
 NV01 leaves T11 and all [master specification v1.0](PROJECT_MASTER_SPECIFICATION.md)
 release gates intact. Formal qualification still requires at least five independent
