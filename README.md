@@ -32,7 +32,9 @@ Run `desktop-session check` in the foreground as an ordinary user on the active 
 
 The report stays on one stream. `[PASS]` and `[WARN]` allow success. `[FAIL]` and `[UNKNOWN]` block readiness. Follow the indicated next step and rerun the check. No installation, repair or graphical startup occurs.
 
-The check requires x86_64 Ubuntu 24.04, matching non-root IDs, an active local logind text session on the foreground VT, a graphical seat without a detected conflict, a private accessible `XDG_RUNTIME_DIR`, seat-associated primary DRM and input devices, and executable `/usr/bin/sway`. Confirmed disconnection of all known outputs blocks readiness. Missing connector information or a missing render node produces a warning. Logind can mediate device access without direct input permissions.
+The check requires x86_64 Ubuntu 24.04, matching non-root IDs, an active local logind text session on the foreground VT, a graphical seat without a detected conflict, a private accessible `XDG_RUNTIME_DIR`, a primary DRM device on that seat and executable `/usr/bin/sway`. Confirmed disconnection of all known outputs blocks readiness. Missing connector information or a missing render node produces a warning.
+
+The active seat also needs at least one keyboard, mouse, touchpad, touchscreen or trackball identified by udev. Generic key events, power and sleep buttons, and lid switches alone are insufficient. If only pointer or touch input is confirmed, the check warns because the experimental exit shortcuts need a keyboard. Logind can mediate access without direct input permissions.
 
 A pass is a snapshot. Renderer, modesetting, input operation and compositor startup remain unverified. See [inspection details](docs/ARCHITECTURE.md) and [native verification](docs/DEVELOPMENT.md#native-verification).
 

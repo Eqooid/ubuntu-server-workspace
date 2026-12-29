@@ -29,27 +29,70 @@ fn nodes(directory: &str, prefixes: &[&str]) -> io::Result<Vec<String>> {
     Ok(paths)
 }
 
-fn on_seat<'a>(info: &'a str, seat: &str) -> (Vec<&'a str>, bool) {
+fn on_seat<'a>(info: &'a str, seat: &str, input: &[String]) -> (Vec<&'a str>, Finding) {
     let mut cards = Vec::new();
-    let mut input = false;
-    for device in info.split("DEVPATH=").skip(1) {
-        // udev omits ID_SEAT for the default systemd seat.
-        if field(device, "ID_SEAT").unwrap_or("seat0") != seat {
-            continue;
-        }
-        let Some(node) = field(device, "DEVNAME") else {
+    let mut pending: Vec<_> = input.iter().map(String::as_str).collect();
+    let mut keyboard = false;
+    let mut pointer = false;
+    // Each batched udev record starts with DEVPATH. Never combine properties
+    // from adjacent devices, even if a record is missing its DEVNAME.
+    let records = info.strip_prefix("DEVPATH=").unwrap_or_default();
+    for device in records.split("\nDEVPATH=") {
+        let mut names = device
+            .lines()
+            .filter_map(|line| line.strip_prefix("DEVNAME="));
+        let Some(node) = names.next() else {
             continue;
         };
-        if numbered(node, "/dev/dri/card")
+        if !device.starts_with('/') || names.next().is_some() {
+            continue;
+        }
+        // udev omits ID_SEAT for the default systemd seat.
+        let assigned = field(device, "ID_SEAT").unwrap_or("seat0");
+        if assigned == seat
+            && numbered(node, "/dev/dri/card")
             && field(device, "TAGS").is_some_and(|tags| tags.split(':').any(|t| t == "seat"))
         {
             cards.push(node.trim_start_matches("/dev/dri/"));
         }
-        if numbered(node, "/dev/input/event") && field(device, "ID_INPUT") == Some("1") {
-            input = true;
+        let Some(index) = pending.iter().position(|&path| path == node) else {
+            continue;
+        };
+        if assigned.is_empty() {
+            continue;
+        }
+        if assigned != seat {
+            pending.swap_remove(index);
+            continue;
+        }
+        let mut classified = false;
+        for property in device.lines() {
+            match property {
+                "ID_INPUT_KEYBOARD=1" => keyboard = true,
+                "ID_INPUT_MOUSE=1"
+                | "ID_INPUT_TOUCHPAD=1"
+                | "ID_INPUT_TOUCHSCREEN=1"
+                | "ID_INPUT_TRACKBALL=1" => pointer = true,
+                // A button or switch can report input without any interactive capability.
+                "ID_INPUT=1" | "ID_INPUT_KEY=1" | "ID_INPUT_SWITCH=1" => {}
+                _ => continue,
+            }
+            classified = true;
+        }
+        if classified {
+            pending.swap_remove(index);
         }
     }
-    (cards, input)
+    let result = if keyboard {
+        Pass("Keyboard detected on the active seat. Logind can mediate access.")
+    } else if pointer {
+        Warn("Interactive input detected. Verify a keyboard is available for exit shortcuts.")
+    } else if !pending.is_empty() {
+        Unknown("Incomplete input device information. Check udev and retry.")
+    } else {
+        Fail("No interactive input on this seat. Check keyboard, pointer or touch devices.")
+    };
+    (cards, result)
 }
 
 fn displays(cards: &[&str]) -> Finding {
@@ -135,7 +178,8 @@ fn evaluate(
     let mut args = vec![
         "info",
         "--query=property",
-        "--property=DEVPATH,DEVNAME,TAGS,ID_INPUT,ID_SEAT",
+        "--property=DEVPATH,DEVNAME,TAGS,ID_SEAT,ID_INPUT,ID_INPUT_KEY,ID_INPUT_SWITCH,\
+         ID_INPUT_KEYBOARD,ID_INPUT_MOUSE,ID_INPUT_TOUCHPAD,ID_INPUT_TOUCHSCREEN,ID_INPUT_TRACKBALL",
     ];
     args.extend(graphics.iter().chain(input).map(String::as_str));
     let Some(info) = udev(&args) else {
@@ -144,7 +188,7 @@ fn evaluate(
         ));
         return;
     };
-    let (cards, has_input) = on_seat(&info, seat);
+    let (cards, input_status) = on_seat(&info, seat, input);
     if cards.is_empty() {
         checks.push(Fail(
             "No seat-managed DRM primary. Check graphics and seat assignment.",
@@ -161,18 +205,14 @@ fn evaluate(
     {
         checks.push(Warn("No render node. Rendering may still be possible."));
     }
-    checks.push(if has_input {
-        Pass("Input event device on the active seat. Logind can mediate access.")
-    } else {
-        Fail("No input device assigned to this seat. Check local input and udev.")
-    });
+    checks.push(input_status);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const INFO: &str = "DEVPATH=/drm/card1\nDEVNAME=/dev/dri/card1\nTAGS=:master-of-seat:seat:uaccess:\nDEVPATH=/input/event13\nDEVNAME=/dev/input/event13\nID_INPUT=1\n";
+    const INFO: &str = "DEVPATH=/drm/card1\nDEVNAME=/dev/dri/card1\nTAGS=:master-of-seat:seat:uaccess:\nDEVPATH=/input/event13\nDEVNAME=/dev/input/event13\nID_INPUT=1\nID_INPUT_KEYBOARD=1\n";
 
     fn fixture(graphics: &[&str], seat: Option<&str>, info: Option<&str>) -> Vec<Finding> {
         let mut checks = Vec::new();
@@ -192,6 +232,72 @@ mod tests {
             },
         );
         checks
+    }
+
+    fn input_status(properties: &str) -> Finding {
+        let info = format!("DEVPATH=/input/event2\nDEVNAME=/dev/input/event2\n{properties}");
+        on_seat(&info, "seat0", &["/dev/input/event2".into()]).1
+    }
+
+    #[test]
+    fn keyboard_passes_and_other_interactive_devices_warn_about_shortcuts() {
+        assert!(matches!(input_status("ID_INPUT_KEYBOARD=1"), Pass(_)));
+        for capability in ["MOUSE", "TOUCHPAD", "TOUCHSCREEN", "TRACKBALL"] {
+            let status = input_status(&format!("ID_INPUT=1\nID_INPUT_{capability}=1"));
+            assert!(
+                matches!(status, Warn(message) if message.contains("keyboard")),
+                "{capability}"
+            );
+        }
+    }
+
+    #[test]
+    fn generic_input_buttons_and_switches_cannot_qualify() {
+        for properties in [
+            "ID_INPUT=1",
+            "ID_INPUT_KEY=1",
+            "ID_INPUT=1\nID_INPUT_KEY=1",    // Power and sleep buttons
+            "ID_INPUT=1\nID_INPUT_SWITCH=1", // Lid switch
+            "ID_INPUT=1\nID_INPUT_MOUSE=0\nID_INPUT_KEYBOARD=0",
+        ] {
+            assert!(matches!(input_status(properties), Fail(_)), "{properties}");
+        }
+    }
+
+    #[test]
+    fn capabilities_stay_with_their_device_and_seat() {
+        let paths = ["/dev/input/event2".into(), "/dev/input/event3".into()];
+        let button =
+            "DEVPATH=/input/event2\nDEVNAME=/dev/input/event2\nID_INPUT=1\nID_INPUT_KEY=1\n";
+        let keyboard = "DEVPATH=/input/event3\nDEVNAME=/dev/input/event3\nID_INPUT_KEYBOARD=1\n";
+        let mixed = format!("{keyboard}{button}");
+        assert!(matches!(on_seat(&mixed, "seat0", &paths).1, Pass(_)));
+        let separate = format!("{button}{keyboard}ID_SEAT=seat-lab\n");
+        assert!(matches!(on_seat(&separate, "seat0", &paths).1, Fail(_)));
+        assert!(matches!(on_seat(&separate, "seat-lab", &paths).1, Pass(_)));
+        let mouse = separate.replace("ID_INPUT_KEY=1", "ID_INPUT_MOUSE=1");
+        assert!(matches!(on_seat(&mouse, "seat0", &paths).1, Warn(_)));
+    }
+
+    #[test]
+    fn missing_or_incomplete_input_records_are_unknown() {
+        for info in [
+            "",
+            "DEVPATH=/input/event2\nID_INPUT_MOUSE=1",
+            "DEVPATH=/input/event2\nDEVNAME=/dev/input/event2\n",
+            "DEVPATH=/input/event2\nDEVNAME=/dev/input/event2\nDEVPATH=/input/event3\nID_INPUT_MOUSE=1",
+            "DEVPATH=/input/event2\nDEVNAME=/dev/input/event2\nDEVNAME=/dev/input/event3\nID_INPUT_KEYBOARD=1",
+        ] {
+            assert!(
+                matches!(
+                    on_seat(info, "seat0", &["/dev/input/event2".into()]).1,
+                    Unknown(_)
+                ),
+                "{info}"
+            );
+        }
+        let checks = fixture(&["card1"], Some("seat0"), None);
+        assert!(matches!(checks.last(), Some(Unknown(_))));
     }
 
     #[test]
