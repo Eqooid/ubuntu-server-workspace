@@ -73,6 +73,10 @@ bash -n <script>
 
 Test direct execution on Linux when available using a documented invocation with appropriate side effects, such as `./scripts/benchmark.sh --help`. Explicit Bash invocation alone cannot verify executable mode.
 
+## Native verification
+
+Check the [T05 decision and NV01 obligations](SWAY_EXPERIMENT.md) before relying on graphical behavior. Run the relevant native checks under separate authorization when a task depends on unresolved hardware behavior. All NV01 items are required before final release qualification. T11 and the existing release gates still apply.
+
 ## Code and dependency review
 
 Write clear English and idiomatic safe Rust. Keep parsing separate from I/O, return expected errors explicitly and avoid panics on external input. Use native arguments, escape diagnostics and keep changes focused.

@@ -1,8 +1,8 @@
 # Standalone Sway experiment
 
-T05.4 provides an unvalidated configuration for an empty, disposable session
-on Ubuntu Server 24.04.5 LTS (amd64). Native validation and launch require
-separate approval after GitHub review. This manual procedure provides no T06
+The [T05.4 configuration](config) ran once with Pixman in an empty, disposable
+Ubuntu Server 24.04.5 LTS guest session. See the [experiment record](../../docs/SWAY_EXPERIMENT.md)
+for the results and deferred native checks. This procedure provides no T06
 readiness guard and sets no production shutdown policy.
 
 ## Design and limits
@@ -26,14 +26,15 @@ helper and `xwayland disable` prevents X11 activation. Configuration isolation
 does not sanitize inherited settings, sandbox Sway, block same-user access to
 its local sockets or control independently started services.
 
-VBoxSVGA has 16 MiB of video memory, 3D disabled and a vboxvideo primary
-device with no observed render node. KMS, acceleration, renderer selection,
-presentation and cursor resources remain unverified. Keep automatic selection
-and record the actual renderer, including any automatic Pixman choice.
-Forcing Pixman, adding cursor packages or test clients, changing the graphics
-controller or trying Weston requires separate approval.
+Automatic renderer validation failed during EGL initialization. The owner
+separately approved process-local Pixman for validation and the first launch.
+Production renderer selection and fallback remain open.
 
-## Future local procedure (T05.5 only)
+## Historical local procedure
+
+**Do not repeat the VM trial.** The original automatic-selection procedure
+below predates the Pixman exception. The experiment record gives the actual
+launch command. Any future trial requires separate approval and local supervision.
 
 1. Keep the existing SSH shell responsive for recovery. Never validate or
    launch over SSH or as root. At the VM console, use an ordinary local
@@ -102,8 +103,7 @@ controller or trying Weston requires separate approval.
   Require device release, no experiment residue and no disruption. Record
   inaccessible evidence as unresolved. Do not delete unrelated state.
 
-VirtualBox timing warnings remain unresolved. Both incomplete installed CLI
-samples are diagnostic only. T03 remains the historical pre-graphics reference.
-The owner deferred performance qualification. [Budgets](../../docs/PERFORMANCE.md)
+The repeat trial stopped before launch. Native verification remains mandatory.
+[Budgets](../../docs/PERFORMANCE.md)
 and [benchmark requirements](../../docs/BENCHMARKING.md) still apply, including
 formal native qualification before applicable release acceptance.

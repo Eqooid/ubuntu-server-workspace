@@ -1,6 +1,7 @@
 # T04 · Graphical dependencies and desktop architecture
 
-**Proposed for owner review, 2026-12-28.** Try **Sway alone** on the local VM console first.
+**Historical proposal, 2026-12-28.** T04 recommended **Sway alone** on the local VM console first.
+See the [T05 experiment record](SWAY_EXPERIMENT.md) for subsequent decisions and measured results.
 The deciding question is whether Noble's wlroots can allocate and present a usable frame
 on vboxvideo without a render node, then release the seat. Installing a terminal or
 building a Rust client would obscure that result. No production selection, T04 acceptance
@@ -194,10 +195,10 @@ actual disk usage, build artifacts, RAM or CPU.
 
 ### Minimal Sway · complete simulated selection A
 
-**Proposed T05 request remains sway alone with recommendations off.** Its 54 new
+**T04 simulated sway alone with recommendations off.** Its 54 new
 packages would add an estimated 191.925 MiB from 43.405 MiB of archives. LLVM and
 Gallium alone account for 182,830 KiB installed. Each version below applies to the
-preceding comma-separated group. No installation took place.
+preceding comma-separated group. The T04 simulation installed nothing.
 
 | Role (count) | Selected packages and versions |
 |---|---|
@@ -244,7 +245,7 @@ Foot reuses init-system-helpers, libc6, libfontconfig1, libxkbcommon0 and ncurse
   supplies user service and socket files. Their presence alone cannot establish activity.
 - **Seat.** libseat1 depends on seatd or logind. Installed automatic libpam-systemd
   255.4-1ubuntu8.18 (candidate 255.4-1ubuntu8.19) provides logind. No transaction
-  selected seatd. Its service was absent. Confirm actual backend and device release in T05.
+  selected seatd. Its service was absent. T05 later observed logind with limited device visibility.
 - **New activation risks.** Inspect Foot server user units in B–E and M before use.
   Check swaybg invocation in Sway configurations and XWayland startup in F. G's
   libraries alone do not establish listeners. No row selected a display manager,
@@ -528,7 +529,10 @@ complete advisory coverage or Noble support duration. Replace external candidate
 by withdrawing their launch/configuration and reviewing package rollback. Remove
 optional client features and their unused crates together, retesting text and access.
 
-## Proposed T05 experiment · owner approval required
+## Historical T05 proposal
+
+This plan predates the trial. It grants no permission to repeat it. See the
+[experiment record](SWAY_EXPERIMENT.md) for the approved scope and outstanding checks.
 
 1. **Before any change**, repeat the native policy and A simulation checks.
    Preserve package versions, manual, automatic and held marks, service and activation
