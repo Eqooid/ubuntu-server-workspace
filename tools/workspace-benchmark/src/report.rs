@@ -68,7 +68,7 @@ fn allocate(base: &Path, id: u128) -> io::Result<PathBuf> {
     Err(io::Error::other("run ID collisions, retry later"))
 }
 
-fn write_new(path: &Path, data: &str) -> io::Result<()> {
+pub fn write_new(path: &Path, data: &str) -> io::Result<()> {
     let mut opts = fs::OpenOptions::new();
     #[cfg(unix)]
     {
@@ -228,6 +228,7 @@ pub fn summary(
     let class = match profile.name {
         "quick" => "Quick verification",
         "standard" => "Standard development measurement",
+        "native" => "System intervals only. Check native.csv and lifecycle evidence separately",
         _ if complete && candidate && delayed == 0 => {
             "Pre-graphical reference candidate, verify conditions manually"
         }
@@ -271,6 +272,11 @@ pub fn summary(
     let observer_seconds = w.observer_elapsed.as_secs_f64();
     let peak = mib(w.peak);
     let name = profile.name;
+    let repeat = if profile.root.is_some() {
+        "native=PID"
+    } else {
+        name
+    };
     let mut markdown = format!(
         "# Development benchmark — {name}
 
@@ -337,7 +343,7 @@ Missing counts include skipped deadlines. Means are arithmetic.
 
 Check index gaps, elapsed time and invalid rows in [raw samples](samples.csv).
 Review [environment](environment.txt) and workload stability before repeating
-`./scripts/benchmark.sh --{name}` from the same revision. Development evidence only.
+`./scripts/benchmark.sh --{repeat}` from the same revision. Development evidence only.
 "
     ));
     let terminal = format!(

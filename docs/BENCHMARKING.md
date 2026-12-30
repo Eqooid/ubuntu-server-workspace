@@ -104,9 +104,65 @@ Follow [specification §§13 and 18.2](PROJECT_MASTER_SPECIFICATION.md). Capture
 
 Repeat at least five independent full cycles. Retain minimum, median, maximum, each run's means, peaks, missing observations, anomalies and limitations. Measure startup, terminal launch and shutdown separately. Check owned processes and files immediately after exit and again after 60 seconds. Apply [performance gates](PERFORMANCE.md) per valid run. Separate physical and VM findings. T03 provides development measurements only.
 
+## T11 native series
+
+The [console driver](../tools/workspace-benchmark/native/driver.sh) is an unqualified development tool. See the [current status](PERFORMANCE.md#t11-native-qualification). It requires an ordinary user, an interactive foreground physical Bash login with job control, Python 3.12 standard library, the existing Ubuntu utilities and an independent recovery path. The Rust observer remains separate from the desktop. No installation, settings changes or permanent observer are involved.
+
+### Preparation
+
+Verify clean checkouts, the approved base revision, the physical machine, recovery SSH and the alternate VT. Record the CPU topology, power, workload, driver and available counters. Check for maintenance, competing displays and changed service state. Let transient activity settle naturally. Never change system conditions to improve a result. Run the [workspace checks](DEVELOPMENT.md#workflow-and-local-verification) and the following from the native checkout. The historical build uses a fresh output directory. Stop if it already exists and verify the earlier build separately.
+
+```bash
+python3 -B -m unittest discover -s tools/workspace-benchmark/native
+bash -n tools/workspace-benchmark/native/driver.sh
+(
+  set -eu -o pipefail
+  umask 077
+  history_dir=$(mktemp -d "$HOME/t11-source.XXXXXXXX")
+  git archive 244f5c6f57015dc1ede1cccadfae7522d1068bf1 | tar -x -C "$history_dir"
+  mkdir target/t11-t09
+  cargo build --manifest-path "$history_dir/Cargo.toml" --target-dir "$PWD/target/t11-t09" \
+    --offline --release --locked -p desktop-session
+  cargo build --workspace --release --locked --offline
+  python3 -I -B tools/workspace-benchmark/native/console.py prepare
+)
+```
+
+Preparation prints a new private series directory under the home directory. Confirm the environment file exists and verify revision, hashes, package versions, storage, display conditions and absence of build overrides before using it. Keep the source archive extraction and all private evidence outside Git. Only preparation and observation may use SSH.
+
+### Local operation
+
+From the original foreground physical Bash shell, source the driver with the absolute series directory. A private `~/t11.sh` can contain this single source command with both paths filled in. **Source** that helper with `. ~/t11.sh` so the interactive shell regains the foreground between launches. Running it as a child Bash would measure recovery to that wrapper.
+
+```bash
+source tools/workspace-benchmark/native/driver.sh "$series"
+```
+
+Use a disposable console with no unsaved work. Keep hands off the keyboard and pointer during collection. Allow about an hour. Monitor SSH separately at cycle boundaries and preserve connection results privately. A running SSH unit alone cannot prove connectivity. The local run does not depend on the monitoring connection.
+
+1. Wait for at least 120 seconds of uptime. Collect one 300-second installed CLI reference. Verify the before and after session inventory, headless state and workload match. Compare with preserved NV01 only as historical context.
+2. Run A with the existing standalone Sway experiment and B with the isolated T09 supervisor. Neither requests a terminal. Both use the same 60-second settling and 300-second idle windows as the complete desktop.
+3. Start five independent release sessions. Include the extra Home-only window C before opening Foot in D1. For D1–D5 send the production binding's literal display request through the owned compositor. The supervisor opens one normal Foot and shell. Settle 60 seconds and sample 300 seconds. The same 300-second CLI reference applies across the series only while matched. Compare each pre-launch service, memory and console snapshot and inspect drift.
+4. Verify the disposable focused Foot, idle foreground shell and window count. Enter and verify the confirmation mode before sending the normal Sway exit command. These IPC requests exercise controlled shutdown. They do not verify the physical shortcut, warning rendering or human interaction. Unexpected clients, failed ownership checks or a remaining live session require manual inspection. Use the [normal recovery instructions](../README.md#shutdown-and-recovery). Never send signals by name or delete stale runtime entries.
+5. Bash checks its foreground process group on return. Compare the original shell PID and start time, session, TTY, settings, process identities, runtime entries, reservation and monitored service state immediately and again after 60 seconds. Review service changes, SSH connectivity and any inaccessible evidence independently. Inspect `events.json`, both snapshots and the exit status. A stopped series requires review before any further trial. The driver refuses to reuse a series. Never automatically repeat completed windows.
+
+### Attribution and review
+
+The driver runs the same release observer with `--native=0` for installed CLI or `--native=PID` for an owned supervisor or standalone Sway. Each condition contains an exclusive `benchmark-results/` run with the standard reports and private `native.csv`. Slot zero establishes counters. One scan per scheduled sample follows the existing system deadlines. The scan records elapsed nanoseconds, PID, start ticks, parent, own and waited CPU ticks, rollup PSS and RSS, scan errors, scope CPU microseconds where available and swap page counters. Limits are 8,192 parsed tasks, 64 recorded processes per scan and 64 ancestry steps. Inspect any incomplete scan, skipped sample, unreadable task or changed identity before interpreting a result.
+
+The [offline reducer](../tools/workspace-benchmark/native/analysis.py) checks identity continuity. It sums user and system ticks for each live descendant and separate waited-child deltas, then divides by actual scan time and CLK_TCK. It does not divide by processor count. Changing membership invalidates the aggregate rate. Children that escape ancestry or are never waited can evade procfs. Check the local cgroup CPU delta for unexplained activity. It also includes the shell, observer and coordinator. Never add it to process CPU. Background roles are a selected workload sample. System CPU includes all activity.
+
+Sum simultaneous session PSS once. Add each positive difference between matched service mean PSS values. Candidate processes include logind, udev, D-Bus and user managers. Review actual attribution and any additional helpers. Missing, replaced or inaccessible services leave coverage unresolved. An observed sum can be a lower bound. Never add RSS, system memory estimates or DRM shared buffers to PSS. Inspect the session peak separately. Compare exact fractions before presentation rounding. Automated screens in `results.json` are provisional pending review of coverage and anomalies.
+
+Timing starts before process creation. Monotonic endpoints are the verified IPC reply, supervisor ready message after the Home frame callback, focused Home in the Sway tree, focused Foot with a sleeping foreground shell, and process exit after confirmed shutdown. Probes can add scheduling and polling delay. These are usability proxies. The Bash return bound uses boot-relative time and the next centisecond above the first shell uptime read. It includes helper return overhead. Inspect suspend or clock anomalies. None of these events establishes actual scanout.
+
+Review mode and refresh at both boundaries, mapped libraries and DRM fdinfo. Deduplicate DRM client IDs before comparing counters. Library mappings alone cannot prove the renderer, and engine activity cannot count application frame requests. Report unavailable metrics explicitly. The standard observer figures include native scans. They exclude the blocked Python coordinator, boundary commands and offline reduction. Keep their effects in system results.
+
+Verify `SHA256SUMS` from inside the series with `sha256sum -c SHA256SUMS`. Missing files, a failed seal or a partial set of windows cannot qualify a series. Review per-cycle files and `aggregate.json` before publishing sanitized results. Preserve all earlier runs and anomalies.
+
 ## Security and privacy
 
-Use an ordinary account. The utility performs no provisioning, service control, uploads or workload changes. Reports omit host and user names, addresses, process identifiers, command lines and environment dumps. Review locally before sharing because configuration details can still identify a system. The terminal path can include a home directory. Files use exclusive creation. The final summary is published by hard link after syncing all three files. Existing reports remain intact.
+Use an ordinary account. The observer performs no provisioning, service control, uploads or workload changes. T03 reports omit host and user names, addresses, process identifiers, command lines and environment dumps. T11 private evidence includes process identities, services, device counters and local paths. Never publish the raw files. Review locally before sharing because configuration details can still identify a system. The terminal path can include a home directory. Files use exclusive creation. The final summary is published by hard link after syncing the observer reports. Existing reports remain intact.
 
 Protection assumes trusted root, the invoking account, normal Linux filesystem permissions and locally managed groups. Private-group checks use local passwd and group records. They cannot establish membership from external directories or detect stale group credentials. Use non-group-writable state ancestors on such systems. Safe Rust checks each component before descent, but path checks and later filesystem operations are separate. An actor able to replace a validated ancestor concurrently could race them. Keep the checkout, build inputs and state tree trusted.
 

@@ -267,3 +267,28 @@ On 2026-12-30 the owner [conditionally accepted T10](DEVELOPMENT.md#t10-workspac
 Workspace Home ranged from 3.45–3.53 MiB and the supervisor from 0.67–0.69 MiB. Totals sum unrounded PSS for observed session processes, including Sway and any Foot and shell children present. These snapshots exclude potential shared-service deltas.
 
 The three short idle samples in session 2 recorded 0.00% at the 100 Hz process accounting resolution. No CPU ticks were observed during those windows. The higher session 1 readings remain part of the record. Interaction may have contributed. These windows cannot establish sustained idle CPU, redraw frequency or release budget compliance. Formal performance qualification remains assigned to T11.
+
+## T11 native qualification
+
+**UNVERIFIED · 2026-12-31.** The workstation was unreachable over SSH during preparation. No native checkout, executable hash, fresh environment, installed CLI baseline or desktop measurement could be verified. No physical session was launched. The [native series procedure](BENCHMARKING.md#t11-native-series) and its resource screens still require physical validation.
+
+The last [NV01 hardware record](SWAY_EXPERIMENT.md#nv01--native-linux-hardware-qualification) identifies Ubuntu Server 24.04.5 LTS, an Intel Core i5-10300H, Intel UHD with i915 and Mesa iris GLES2, and a 1920×1080 internal display at 120.002 Hz. Its pre-installation CLI and standalone observations remain historical. Recheck the current kernel, RAM, swap, graphics, power, workloads, service state and storage. No installation delta can be derived from T03 or T10.
+
+| Physical condition | T11 evidence |
+|---|---|
+| Installed CLI | No 300-second window |
+| A · Standalone Sway | No new window |
+| B · T09 supervisor and Sway | Historical build pending native verification |
+| C · Current supervisor, Sway and Home | No window |
+| D1–D5 · Complete desktop with one Foot and its shell | 0 of 5 cycles attempted |
+
+| Acceptance check | Status | Evidence required |
+|---|---|---|
+| Additional mean idle RAM strictly below 300,000,000 bytes per trial | UNVERIFIED | Session PSS and matched positive attributable shared-service changes with adequate coverage |
+| Combined mean idle CPU strictly below 1% of one logical CPU per trial | UNVERIFIED | Elapsed time and attributable CPU ticks including children |
+| Five independent complete cycles | UNVERIFIED | Five valid 300-second windows after settling |
+| Inactive desktop and exit cleanup | UNVERIFIED | Zero survivors, reservations and artifacts immediately and after 60 seconds, with shell and service continuity |
+| Static rendering and GPU impact | UNVERIFIED | Frame activity and available DRM, engine and memory evidence |
+| G5 resources | UNVERIFIED | All applicable mandatory evidence reviewed on physical hardware |
+
+The 150 MiB and 0.5% optimization targets, 250 MiB investigation threshold and separate three-second startup and shutdown targets remain unassessed. Compositor, Home and terminal readiness latency, peak memory, swap activity, observer cost and trends across cycles are unavailable. The development checks do not resolve these gaps. Keep qualification open without optimization or changes to the budgets.

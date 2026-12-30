@@ -3,6 +3,7 @@
 mod cpu;
 mod environment;
 mod memory;
+mod native;
 mod process;
 mod report;
 mod statistics;
@@ -23,6 +24,7 @@ const HELP: &str = "Usage: workspace-benchmark [OPTION]
   --quick        Verify collection for 15 seconds
   --standard     Measure for 60 seconds
   --baseline     Measure for 300 seconds after boot stabilization
+  --native=PID   Add private attribution for 300 seconds (0 for installed CLI)
 
 Linux measurements sample every second. Reports use benchmark-results/
 in a secure checkout or private user state.";
@@ -31,15 +33,28 @@ in a secure checkout or private user state.";
 struct Profile {
     name: &'static str,
     seconds: u64,
+    root: Option<u32>,
 }
 fn profile(arg: &str) -> Option<Profile> {
+    if let Some(pid) = arg.strip_prefix("--native=") {
+        let root: u32 = pid.parse().ok()?;
+        return (pid == root.to_string() && root <= 4_194_304).then_some(Profile {
+            name: "native",
+            seconds: 300,
+            root: Some(root),
+        });
+    }
     let (name, seconds) = match arg {
         "--quick" => ("quick", 15),
         "--standard" => ("standard", 60),
         "--baseline" => ("baseline", 300),
         _ => return None,
     };
-    Some(Profile { name, seconds })
+    Some(Profile {
+        name,
+        seconds,
+        root: None,
+    })
 }
 
 fn main() -> ExitCode {
@@ -141,12 +156,15 @@ struct Window {
     peak: Option<u64>,
 }
 
-fn measure(seconds: u64, hz: Option<u64>) -> Window {
+fn measure(seconds: u64, hz: Option<u64>, trace: &mut Option<native::Trace>) -> Window {
     let mut samples = Vec::with_capacity(seconds as usize);
     let initial = Reading::capture();
     let mut observer = initial;
     let mut prev = system_cpu();
     let start = Instant::now();
+    if let Some(t) = trace {
+        t.capture(0, start);
+    }
     let mut previous = Duration::ZERO;
     let mut index = 1;
     while index <= seconds {
@@ -157,6 +175,9 @@ fn measure(seconds: u64, hz: Option<u64>) -> Window {
         index = elapsed.as_secs().clamp(index, seconds);
         let interval = elapsed - previous;
         let dt = interval.as_secs_f64();
+        if let Some(t) = trace {
+            t.capture(index, start);
+        }
         let memory = memory::parse(&fs::read_to_string("/proc/meminfo").unwrap_or_default());
         let rss = fs::read_to_string("/proc/self/status")
             .ok()
@@ -197,6 +218,11 @@ fn measure(seconds: u64, hz: Option<u64>) -> Window {
 
 fn run(p: Profile) -> io::Result<()> {
     let uptime = environment::uptime();
+    if p.root.is_some() && !uptime.is_some_and(|t| t >= 120.) {
+        return Err(io::Error::other(
+            "native sampling requires 120 seconds of verified uptime",
+        ));
+    }
     if p.name == "baseline"
         && let Some(t) = uptime.filter(|t| *t < 120.)
     {
@@ -220,7 +246,11 @@ fn run(p: Profile) -> io::Result<()> {
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?
         .as_secs();
-    let window = measure(p.seconds, hz);
+    let mut trace = p.root.map(native::Trace::new).transpose()?;
+    let window = measure(p.seconds, hz, &mut trace);
+    if let Some(t) = trace {
+        report::write_new(&path.join("native.csv"), &t.csv)?;
+    }
     let after = environment::snapshot();
     let candidate = uptime.is_some_and(|t| t >= 120.)
         && before.headless_candidate
@@ -283,6 +313,11 @@ mod tests {
     }
     #[test]
     fn profiles_and_deadlines() {
+        assert_eq!(profile("--native=0").unwrap().root, Some(0));
+        assert_eq!(profile("--native=123").unwrap().seconds, 300);
+        for arg in ["--native", "--native=-1", "--native=+2", "--native=9999999"] {
+            assert!(profile(arg).is_none());
+        }
         for (name, n) in [("--quick", 15), ("--standard", 60), ("--baseline", 300)] {
             assert_eq!(profile(name).unwrap().seconds, n);
             let mut slot = next_slot(Duration::ZERO, 0);
