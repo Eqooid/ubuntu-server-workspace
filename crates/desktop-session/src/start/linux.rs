@@ -154,13 +154,17 @@ struct PollFd {
 
 // signalfd only wakes poll. Signals::check consumes pending signals before
 // the next child status check, including exits racing with the wait.
-pub(super) fn wait(signals: &OwnedFd, requests: &impl AsRawFd) -> io::Result<()> {
-    let mut fds = [signals.as_raw_fd(), requests.as_raw_fd()].map(|fd| PollFd {
+pub(super) fn wait(
+    signals: &OwnedFd,
+    requests: &impl AsRawFd,
+    home: &impl AsRawFd,
+) -> io::Result<()> {
+    let mut fds = [signals.as_raw_fd(), requests.as_raw_fd(), home.as_raw_fd()].map(|fd| PollFd {
         fd,
         events: 1,
         revents: 0, // POLLIN
     });
-    // SAFETY: the initialized pollfd array is writable for exactly two entries.
+    // SAFETY: the array is writable for fds.len() entries.
     if unsafe { poll(fds.as_mut_ptr(), fds.len(), -1) } < 0 {
         return Err(io::Error::last_os_error());
     }

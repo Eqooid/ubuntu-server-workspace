@@ -1,4 +1,6 @@
+mod home;
 mod ipc;
+use desktop_session::Message;
 mod linux;
 mod runtime;
 mod terminal;
@@ -54,6 +56,10 @@ fn start(out: &mut impl Write, err: &mut impl Write) -> Result<(), String> {
     if !executable.is_file() || executable.uid() != 0 || executable.mode() & 0o6022 != 0 {
         return Err("Sway must be a trusted, unprivileged system executable.".into());
     }
+    let executable = env::current_exe()
+        .map_err(|_| "Cannot locate Workspace Home.")?
+        .with_file_name("workspace-home");
+    let home = home::command(&executable, local.uid)?;
     let storage = runtime::Storage::create(&path, local.uid)?;
     if !terminal::available() {
         let _ = writeln!(err, "{}", terminal::UNAVAILABLE);
@@ -64,7 +70,7 @@ fn start(out: &mut impl Write, err: &mut impl Write) -> Result<(), String> {
         STARTUP,
         out,
         err,
-        terminal::prepare,
+        (home, terminal::prepare),
         |config, socket| sway(&local, &path, config, socket),
     );
     session.finish(result, err)?;
@@ -93,6 +99,7 @@ fn sway(local: &LocalSession, runtime: &Path, config: &Path, socket: &Path) -> C
 struct Session<'a> {
     storage: Option<runtime::Storage>,
     child: Option<Child>,
+    home: Option<home::Home>,
     terminals: terminal::Terminals,
     signals: &'a linux::Signals,
 }
@@ -102,6 +109,7 @@ impl<'a> Session<'a> {
         Self {
             storage: Some(storage),
             child: None,
+            home: None,
             terminals: terminal::Terminals::default(),
             signals,
         }
@@ -113,7 +121,10 @@ impl<'a> Session<'a> {
         timeout: Duration,
         out: &mut impl Write,
         err: &mut impl Write,
-        mut terminal: impl FnMut(&mut runtime::Storage, &Path, &str) -> Result<Command, &'static str>,
+        (home_command, mut terminal): (
+            Command,
+            impl FnMut(&mut runtime::Storage, &Path, &str) -> Result<Command, &'static str>,
+        ),
         command: impl FnOnce(&Path, &Path) -> Command,
     ) -> Result<(), String> {
         self.signals.check()?;
@@ -149,7 +160,18 @@ impl<'a> Session<'a> {
                 _ => Err(cause.into()),
             };
         }
+        let home = self.home.insert(home::Home::start(
+            home_command,
+            &requests,
+            &socket,
+            child,
+            uid,
+            self.signals,
+            deadline,
+        )?);
+        home.ready(self.signals, child, deadline)?;
         writeln!(out, "Desktop session ready.").map_err(|_| OUTPUT_ERROR)?;
+        home.send(Message::Active)?;
         loop {
             self.signals.check()?;
             if let Some(status) = child
@@ -161,36 +183,83 @@ impl<'a> Session<'a> {
                 }
                 return Err(format!("Sway exited abnormally ({status})."));
             }
-            if self
+            if home.exited()? {
+                // Sway disconnects clients during orderly shutdown, potentially
+                // before SIGCHLD. Give it a bounded opportunity to finish.
+                let until = Instant::now() + Duration::from_millis(300);
+                while Instant::now() < until {
+                    self.signals.check()?;
+                    if let Some(status) = child.try_wait().map_err(|_| "Cannot inspect Sway.")? {
+                        return if status.success() {
+                            Ok(())
+                        } else {
+                            Err(format!("Sway exited abnormally ({status})."))
+                        };
+                    }
+                    pause(until);
+                }
+                return Err("Workspace Home exited unexpectedly. Check local fonts, display size and the client build.".into());
+            }
+            let (last, failed) = self
                 .terminals
                 .reap(err)
-                .map_err(|_| "Cannot inspect Foot children.")?
-                && ipc::protect_exit(&socket, child.id(), uid, false).is_err()
-            {
-                let _ = writeln!(
-                    err,
-                    "Cannot restore direct exit. Repeat the exit shortcut to confirm."
-                );
+                .map_err(|_| "Cannot inspect Foot children.")?;
+            let focus_home = || ipc::run(&socket, child.id(), uid, "workspace number 1");
+            if last {
+                let direct = ipc::protect_exit(&socket, child.id(), uid, false);
+                if focus_home().is_err() || direct.is_err() {
+                    let _ = writeln!(
+                        err,
+                        "Cannot restore Home or direct exit. Try Super+H or repeat exit to confirm."
+                    );
+                    home.send(Message::SessionError)?;
+                }
             }
-            let mut message = [0; 64];
-            match requests.recv(&mut message) {
-                Ok(n) => {
-                    if let Err(error) = self.terminals.request(
-                        &message[..n],
-                        |name| terminal(storage, &socket, name),
-                        &socket,
-                        child.id(),
-                        uid,
-                        self.signals,
-                    ) {
-                        let _ = writeln!(err, "{error}");
+            if failed {
+                home.send(Message::TerminalError)?;
+            }
+            let from_home = match home.action(self.terminals.empty())? {
+                Some(Message::Shutdown) => return Ok(()),
+                Some(Message::OpenTerminal) => true,
+                Some(_) => continue,
+                None => false,
+            };
+            if !from_home {
+                let mut message = [0; 64];
+                match requests.recv(&mut message) {
+                    Ok(n) if &message[..n] == home.display.as_bytes() => (),
+                    Ok(_) => continue,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        linux::wait(&events, &requests, home.socket())
+                            .map_err(|_| "Cannot wait for session events.")?;
+                        continue;
                     }
+                    Err(_) => return Err("Cannot receive terminal requests.".into()),
                 }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    linux::wait(&events, &requests)
-                        .map_err(|_| "Cannot wait for session events.")?;
-                }
-                Err(_) => return Err("Cannot receive terminal requests.".into()),
+            }
+            let result = self.terminals.request(
+                home.display.as_bytes(),
+                |name| terminal(storage, &socket, name),
+                &socket,
+                child.id(),
+                uid,
+                self.signals,
+            );
+            if let Err(error) = result {
+                let _ = writeln!(err, "{error}");
+                let _ = focus_home();
+                let failure = if error == terminal::LIMIT {
+                    Message::Limit
+                } else {
+                    Message::Failed
+                };
+                home.send(if from_home {
+                    failure
+                } else {
+                    Message::TerminalError
+                })?;
+            } else if from_home {
+                home.send(Message::Opened)?;
             }
         }
     }
@@ -198,9 +267,14 @@ impl<'a> Session<'a> {
     // Every startup and active-session outcome comes here. Only retire a
     // resource once. Keep the lock and files if reaping cannot be confirmed.
     fn finish(&mut self, result: Result<(), String>, err: &mut impl Write) -> Result<(), String> {
+        let home = self.home.as_mut().map_or(Ok(()), home::Home::shutdown);
+        if home.is_ok() || self.home.as_mut().is_some_and(|h| h.exited() == Ok(true)) {
+            self.home = None;
+        }
         let terminals = self.terminals.shutdown();
         let stopped = self.child.as_mut().map_or(Ok(()), stop);
-        let cleanup = if self.terminals.empty()
+        let cleanup = if self.home.is_none()
+            && self.terminals.empty()
             && (stopped.is_ok()
                 || matches!(self.child.as_mut().map(Child::try_wait), Some(Ok(Some(_)))))
         {
@@ -214,7 +288,7 @@ impl<'a> Session<'a> {
             )
         };
         let mut outcome = result;
-        for failure in [terminals, stopped, cleanup, self.signals.check()]
+        for failure in [home, terminals, stopped, cleanup, self.signals.check()]
             .into_iter()
             .filter_map(Result::err)
         {

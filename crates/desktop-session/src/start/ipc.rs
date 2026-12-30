@@ -96,19 +96,31 @@ pub(super) fn protect_exit(
     uid: u32,
     work: bool,
 ) -> Result<(), &'static str> {
-    // RUN_COMMAND (0), fixed commands only. Don't consume supervisor signals
-    // here: the active loop must handle them even if a launch fails.
-    let request: &[u8] = if work {
-        b"i3-ipc\x09\0\0\0\0\0\0\0mode work"
-    } else {
-        b"i3-ipc\x0c\0\0\0\0\0\0\0mode default"
-    };
+    run(
+        path,
+        pid,
+        uid,
+        if work { "mode work" } else { "mode default" },
+    )
+}
+
+// RUN_COMMAND (0). Accept only literals from the supervisor, never client data.
+pub(super) fn run(
+    path: &Path,
+    pid: u32,
+    uid: u32,
+    command: &'static str,
+) -> Result<(), &'static str> {
+    let mut request = Vec::from(&b"i3-ipc"[..]);
+    request.extend_from_slice(&(command.len() as u32).to_ne_bytes());
+    request.extend_from_slice(&[0; 4]);
+    request.extend_from_slice(command.as_bytes());
     let mut stream = linux::connect_child(path, pid, uid).map_err(|_| IPC_FAILED)?;
     exchange(
         &mut stream,
         Instant::now() + Duration::from_millis(250),
         None,
-        request,
+        &request,
     )
 }
 

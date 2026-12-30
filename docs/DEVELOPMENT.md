@@ -14,15 +14,16 @@ cargo fmt --version
 cargo clippy --version
 ```
 
-The compiled application needs an ordinary shell environment with compatible system libraries. It runs offline without Rust, a display, root, Docker or background services.
+The compiled CLI runs offline without Rust, a display, root, Docker or background services. The separate graphical member needs the [T10 build and runtime prerequisites](DEPENDENCY_REVIEW.md#t10-workspace-home).
 
 ## Workflow and local verification
 
-Read [the specification](PROJECT_MASTER_SPECIFICATION.md) and [agent instructions](../AGENTS.md). Confirm scope and expected behavior. The default build selects the application in `crates/desktop-session`. Use `--workspace` to include the independent development tool in `tools/workspace-benchmark`. Run these commands from the virtual workspace root.
+Read [the specification](PROJECT_MASTER_SPECIFICATION.md) and [agent instructions](../AGENTS.md). Confirm scope and expected behavior. The default build selects the application in `crates/desktop-session`. Use `--workspace` to include Workspace Home and the independent development tool in `tools/workspace-benchmark`. Run these commands from the virtual workspace root.
 
 ```sh
 cargo build --release --locked
 cargo build --release -p desktop-session --locked
+cargo build --release --locked -p desktop-session -p workspace-home
 cargo build --release -p workspace-benchmark --locked
 cargo build --workspace --locked
 ./target/debug/desktop-session --help
@@ -112,7 +113,9 @@ Verify keyboard and VT recovery, original shell continuity, a fresh reservation,
 
 ### T09 terminal validation
 
-WSL2 verification with the same musl toolchain as T08 produced an 809,520-byte release executable (+34,664 bytes). All 72 tests passed. Simulated clients exercise the actual printenv request channel, mode commands, failed spawn and retry, independent close, reopen and cleanup. Windows-native compilation and physical T09 behavior remain unverified.
+WSL2 verification with the same musl toolchain as T08 produced an 809,520-byte release executable (+34,664 bytes). All 72 tests passed. Simulated clients exercise the actual printenv request channel, mode commands, failed spawn and retry, independent close, reopen and cleanup. Windows-native compilation remains unverified.
+
+**Owner-reported T09 native result at `244f5c6`.** All 72 tests passed on physical Ubuntu. Standalone Foot integration, independent terminal lifecycle and successful headless recovery were verified. The following procedure remains available for regression checks. Earlier conditional acceptance limits still apply.
 
 After independent review and separate authorization for native installation and validation:
 
@@ -122,6 +125,25 @@ After independent review and separate authorization for native installation and 
 
 **Static visual review (§§15–16).** Native tiled terminals provide interactive text. Title bars identify focus and warn about unsaved work. The owner-suggested opaque Graphite and Steel Blue colors, 8 px padding, 14/20 monospace text and local fallback keep the layout compact. No extra panels, illustrative elements, effects or animated dashboards are needed. Verify actual fonts, contrast, keyboard access, scaling and idle costs on hardware.
 
+### T10 Workspace Home
+
+**Automated verification, WSL Ubuntu x86_64 GNU, Rust 1.101.0.** Formatting, warning-denied Clippy, workspace debug and release builds and the production pair build passed. Both locked and ordinary workspace tests passed with 81 tests (53 in desktop-session, 22 in workspace-benchmark and 6 in workspace-home). The six client tests also passed with the light palette. An initial Clippy finding on constant-sized pixel chunks was corrected. The separate simulated Wayland check initially treated released pool destruction as a redraw. Decoding those messages identified only pool and buffer destruction. Both debug and release clients passed the corrected check. See [measurements and limits](PERFORMANCE.md#t10-workspace-home). No real graphical session or formal performance trial was run.
+
+For FR-05 through FR-12 build the production pair with `cargo build --release --locked -p desktop-session -p workspace-home`. Retain both files in the same trusted directory. The default CLI build alone still supports help, version and diagnostics. For the light palette use `cargo build --release --locked -p workspace-home --features light`. Rebuild without the feature for the default dark palette.
+
+Run the workspace checks above. Linux fixtures simulate Sway, Home and Foot with private paths and children. For offline inspection set `HOME_PREVIEW_DIR` to an existing private directory outside version control and run `cargo test --locked -p workspace-home fallback_and_offline_rendering -- --nocapture`. The renderer test writes raw BGRA files at 640×420, 360×320 and 1280×840 when supported fonts are present. The session label represents the connected view under test. The hostname belongs to the rendering machine. Never use these files as physical validation evidence.
+
+**Physical procedure, pending independent review and separate owner authorization**
+
+1. Review [native prerequisites](DEPENDENCY_REVIEW.md#t10-workspace-home), verify the release pair, executable permissions and libraries, repeat the workspace checks and confirm SSH start rejection. Keep SSH and an alternate VT available. Record the original shell, seat, workloads and runtime entries.
+2. From the foreground local VT run `desktop-session check` then `desktop-session start`. Verify one floating Home, correct hostname and no automatic terminal. Check both focus directions, Enter, Space, Escape, pointer hover, drag cancellation, focus loss, resizing and text at supported scales. Compare both palettes, font coverage and title contrast.
+3. Open disposable terminals by button and both launch chords. Check Ctrl+Shift+N, interactive typing, independent close, reopening, Super+H, Super+T and last-close return. With disposable work check Home exit, window close, safe cancellation and explicit confirmation. Exercise each independent Sway exit chord on separate starts. Verify errors and retry with a separately prepared missing-Foot fixture if available.
+4. Check the exit status, original shell, VT, keyboard, reservation reuse, SSH and independent workloads. Inspect owned clients, compositor, runtime files, sockets and device holders immediately and at +60 seconds. Record residuals. Follow [recovery guidance](../README.md#shutdown-and-recovery) on failure. Fault injection requires separate authorization.
+
+**Visual review against §§15–16.** The compact native window uses one aligned list, graphite surfaces, steel blue focus and two labeled outline actions. Identity and host distinguish the system. Connection text identifies the session. Shortcuts and inline feedback aid keyboard use and recovery. The two actions cover the entire workflow. Compact mode removes alternate chords first. No dashboard cards, decoration, gradients, animation or polling are present. Fixed role colors have automated checks for ≥4.5 normal text, ≥7 primary text and ≥3 focus and button boundaries. The two-pixel ring has a two-pixel gap. Offline previews support layout review. Resource compliance and physical appearance remain unverified.
+
+Integer buffer scaling uses the compositor's scale. Fractional output may resample. Check 100%, 125%, 150%, 175% and 200% where available. The fixed English interface has no editable text, complex shaping, user font discovery, automatic high-contrast preference, screen reader tree or AT-SPI actions. Keyboard and visible focus tests cannot certify assistive technology compatibility. Preserve these gaps for owner review before qualification.
+
 ### Outstanding qualification
 
 Check the [T05 decision and NV01 obligations](SWAY_EXPERIMENT.md) before relying on graphical behavior. Run the relevant native checks under separate authorization when a task depends on unresolved hardware behavior. All NV01 items are required before final release qualification. T11 and the existing release gates still apply.
@@ -130,4 +152,4 @@ Check the [T05 decision and NV01 obligations](SWAY_EXPERIMENT.md) before relying
 
 Write clear English and idiomatic safe Rust. Keep parsing separate from I/O, return expected errors explicitly and avoid panics on external input. Use native arguments, escape diagnostics and keep changes focused.
 
-T09 uses the Rust standard library and a small Linux ABI wrapper. See [security boundaries](SECURITY.md) for that wrapper and the Ubuntu utilities used by diagnostics. Keep Cargo.lock under version control and let Cargo generate it. Later dependencies need separate approval and the review in specification §8. Explain alternatives, source, maintenance, license, security, default features, transitive cost, binary size, runtime impact and removal. Review lockfile changes alongside the manifest.
+The supervisor uses the Rust standard library and a small Linux ABI wrapper. See [security boundaries](SECURITY.md) for that wrapper and the Ubuntu utilities used by diagnostics. Keep Cargo.lock under version control and let Cargo generate it. Later dependencies need separate approval and the review in specification §8. Explain alternatives, source, maintenance, license, security, default features, transitive cost, binary size, runtime impact and removal. Review lockfile changes alongside the manifest.

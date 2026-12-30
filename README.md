@@ -2,17 +2,18 @@
 
 [Eqooid/ubuntu-server-workspace](https://github.com/Eqooid/ubuntu-server-workspace) develops a lightweight desktop for x86_64 Ubuntu Server 24.04 LTS. The server boots to a shell and independent workloads continue without a desktop.
 
-**T09 · 0.1.0-dev** adds standalone Foot terminals on demand. The owner conditionally accepted [T08 shutdown and recovery](docs/DEVELOPMENT.md#t08-shutdown-and-recovery). Physical T09 validation remains pending. This development build has no production or hardware certification. Licensing remains undecided.
+**T10 · 0.1.0-dev** adds Workspace Home, a native Rust Wayland window. The owner reports that [T09 terminal validation](docs/DEVELOPMENT.md#t09-terminal-validation) passed. T10 awaits independent review and separate authorization for physical validation. T08 and NV01 conditions remain open. This development build has no production or hardware certification. Licensing remains undecided.
 
 The planned v0.1.0 release adds manual startup from a local console, an existing Wayland compositor, terminal access, one native Rust window and clean return to the shell.
 
 ## Build and run
 
-Use stable Rust with edition 2024 support, Cargo, a native linker and development libraries. Local checks also need rustfmt and Clippy. See [development](docs/DEVELOPMENT.md) for prerequisites.
+Use stable Rust with edition 2024 support, Cargo, a native linker and development libraries. Building Home also requires `pkg-config` and `libxkbcommon-dev`. The default `cargo build --release --locked` still builds just the CLI. Build both production executables together and keep them side by side in a trusted directory. See [development](docs/DEVELOPMENT.md) for prerequisites.
 
 ```sh
 cargo build --workspace --locked
 cargo build --workspace --release --locked
+cargo build --release --locked -p desktop-session -p workspace-home
 ./target/release/desktop-session
 ./target/release/desktop-session --version
 ./target/release/desktop-session check
@@ -42,7 +43,9 @@ A pass is a snapshot. Renderer, modesetting, input operation and compositor star
 
 From an active local text VT on a prepared Ubuntu Server host, run `desktop-session start` as an ordinary user. The command performs its own checks. It also requires the login's private `/run/user/<uid>` runtime directory and a detected keyboard. SSH indicators block startup. Keep the command in the foreground.
 
-Expect an empty display with no terminal, bar or wallpaper. The launcher verifies a response from its own Sway process and waits for it to exit. A second start cannot take over the reservation.
+Expect Workspace Home with the local hostname, Sway connection, shortcuts and two actions. The launcher verifies Sway and waits for Home's first frame callback. A second start cannot take over the reservation. Home requires `libxkbcommon0` and local fonts such as `fonts-dejavu-core`. The read-only `check` command retains its T06 checks. Only `start` checks the sibling executable. Do not run Home directly.
+
+Use **Tab** or **Shift+Tab** to move focus and **Enter** or **Space** to activate. Click a button or drag away to cancel. **Exit Desktop** and window close request the same controlled shutdown. With terminals open, Home focuses **Cancel** first. Press **Esc** to cancel or select **Exit Desktop** again to confirm. A second window close cannot confirm.
 
 ### Using Foot
 
@@ -50,6 +53,9 @@ Terminal access requires the Ubuntu `foot` package at `/usr/bin/foot`. Review th
 
 | Action | Control |
 |---|---|
+| Show Workspace Home | **Super+H** |
+| Return to open terminals | **Super+T** |
+| Open from Home | **Open Terminal** |
 | Open a new terminal | **Super+Enter** or **Ctrl+Alt+T** |
 | Open another while working | Either shortcut or **Ctrl+Shift+N** |
 | Focus the adjacent tile | **Super+Left** or **Super+Right** |
@@ -57,7 +63,7 @@ Terminal access requires the Ubuntu `foot` package at `/usr/bin/foot`. Review th
 | Exit the desktop | **Super+Shift+E** or **Ctrl+Alt+Shift+Q** |
 | With terminals open | Repeat the exit shortcut to confirm or press **Esc** to cancel |
 
-Each request opens a separate interactive shell in your home directory. Closing the last terminal leaves Sway ready for another request. If Foot is missing or fails to start, check the launcher's stderr on the original VT, which may be hidden until exit. Check the package and permissions, then retry the shortcut. The launcher never installs packages or restarts a failed terminal automatically.
+Each request opens a separate interactive shell in your home directory. Home floats on workspace 1. Terminals tile on workspace 2. Closing the last terminal returns to Home. If opening fails, check Home's feedback and the launcher's stderr on the original VT, which may be hidden until exit. Check the package and permissions, then retry the shortcut. The launcher never installs packages or restarts a failed terminal automatically.
 
 **Save work before leaving.** Confirmed exit, interruption or a compositor crash can close every session terminal and hang up its shell and jobs. Keep independent server workloads outside these terminals.
 
@@ -65,7 +71,7 @@ The embedded [Sway configuration](crates/desktop-session/src/start/sway.conf) an
 
 ## Shutdown and recovery
 
-The launcher reaps its terminals and Sway and removes private configurations before reporting success. SIGINT, SIGTERM or a terminal hangup (SIGHUP) interrupts the launcher and returns 1 even if Sway then exits cleanly. Owned terminals share a 450 ms grace period and another 450 ms after forced termination. Sway retains its separate one-second grace and one-second escalation deadlines.
+The launcher reaps Home, its terminals and Sway and removes private configurations before reporting success. If Home fails unexpectedly, the supervisor ends the session and reports the failure on the original VT. Check the sibling build, permissions, local fonts, libraries and display size before retrying. There is no restart loop. Home gets 200 ms each for normal exit, TERM and forced shutdown. SIGINT, SIGTERM or a terminal hangup (SIGHUP) interrupts the launcher and returns 1 even if Sway then exits cleanly. Owned terminals share a 450 ms grace period and another 450 ms after forced termination. Sway retains its separate one-second grace and one-second escalation deadlines.
 
 If the display or keyboard stops responding, use an alternate text VT or existing SSH access. Check the original shell, VT, account, process start times, parent relationship and exact executable and configuration arguments. Prefer the exit shortcut if Sway still responds. Only with authorization and a uniquely identified live supervisor, request SIGTERM for that single supervisor. If it died and Sway survived, independently verify the orphan against the original session before requesting authorized termination of that one process. Stop if ownership is uncertain.
 

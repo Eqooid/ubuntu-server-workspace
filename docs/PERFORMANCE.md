@@ -236,3 +236,18 @@ The completed CLI measurements were recovered and verified after an SSH interrup
 Sway's idle PSS exceeded the 60 MiB optimization target and stayed below the 100 MiB review threshold. The compositor logs reported startup times of 1.562 s and 0.180 s. Full desktop resource use and end-to-end startup and shutdown times remain unverified.
 
 T11 still requires at least five independent full cycles. Compare each desktop run against matched installed CLI conditions using the accounting above. Measure shutdown separately and check residual resources immediately and after 60 seconds. Retain anomalies and failed runs under the [benchmark methodology](BENCHMARKING.md) and [specification §§13, 18.2 and 23](PROJECT_MASTER_SPECIFICATION.md).
+
+## T10 Workspace Home
+
+Development measurements on 2026-12-30 under WSL Ubuntu 24.04, stable rustc and Cargo 1.101.0, x86_64-unknown-linux-gnu, Cargo release profile, GNU linker. The T09 reference was rebuilt from a clean archive of `244f5c6` with the same tools. Sizes are executable file bytes. Do not compare these values with historical musl builds or infer PSS.
+
+| Executable | T09 bytes | T10 bytes | Change |
+|---|---:|---:|---:|
+| desktop-session | 674,608 | 685,752 | +11,144 (+1.65%) |
+| workspace-home | absent | 2,769,480 | New separate client |
+
+Home aims for ≤20 MiB idle PSS. Complete desktop targets remain ≤150 MiB, review above 250 MiB, strictly below 300,000,000 bytes and average CPU below 1% of a single logical CPU. Runtime PSS, CPU, GPU, startup and shutdown times remain unmeasured for T10. The T11 procedure and historical results above are unchanged.
+
+The renderer keeps at most two independently released ARGB8888 buffers. Calculated pixel storage per 640×420 buffer is 1,075,200 bytes at 1× or 4,300,800 bytes at 2×. Limits are 8,192 logical pixels per dimension, scale 1–4 and 32 MiB per image before allocation. Unusable sizes fail the client instead of growing the pool. Old sizes retire on release. Large surfaces can exceed the idle target. Font input is capped at 4 MiB per file with a fixed set of up to 285 cached outlines. There is no second full-frame drawing image, idle refresh or live monitoring.
+
+An isolated WSL wire fixture drove both debug and release binaries through configure, first frame callback, two busy buffers, deferred resize, release, pointer request, error response, close request and shutdown. After release it observed destruction of the old pool and buffer and no new draw in a brief static check. This verifies event behavior in the fixture only. Physical presentation and settled idle cost remain open.

@@ -30,7 +30,15 @@ Sway's shell evaluates one fixed printenv command. No paths, environment content
 
 Each request checks `/usr/bin/foot` for a root-owned regular executable without set-ID bits or group/other write access. The supervisor passes a private, exclusively created mode-0600 `foot.ini` as one argument after `--config`. It checks the open file identity and contents before reuse. Both configurations share the original directory safeguards. Foot receives the login home, user names when available, fixed PATH and locale and session-specific display variables. Foot selects the account shell. Its interactive startup files and commands run with the user's permissions. The controller receives no terminal input or shell output. Independently started programs remain outside supervisor ownership.
 
-T09 has no third-party crates. Review future dependencies for provenance, maintenance, vulnerabilities, enabled features and transitive exposure before approval.
+### T10 Home boundary
+
+The supervisor resolves `workspace-home` next to its own executable, outside PATH lookup. Use a trusted directory under the operator's control. The client must be a regular executable owned by that user or root, without set-ID bits or group/other write access. The metadata check and exec are separate. Never deploy the pair in a directory another account can modify. The private configuration, reservation, SSH rejection, child identity and parent-death rules above also apply to T10.
+
+Only the locale is set in Home's cleared environment. Standard input carries an unnamed connected Unix datagram socket. Standard output carries the verified Wayland connection. Neither descriptor is a shell or a terminal. Home validates connected endpoints, makes no display lookup, executes no children and receives no Sway IPC path. The helper for discovering the display is the same literal printenv invocation as in T09. The supervisor uses fixed mode and workspace commands. No UI string becomes a command.
+
+Each direction numbers its ordered datagrams modulo 256 and accepts exactly two bytes, a sequence and an enumerated operation. A third receive byte detects oversize. A wrong sequence, unknown operation or unexpected state fails the exchange. Sequence checks detect duplication. Access control comes from private descriptor inheritance and the trusted account. Only the supervisor decides whether a terminal is live and whether confirmation is outstanding. A wedged client cannot disable independent Sway exit shortcuts. A malicious process already running as the same account is outside this boundary.
+
+Host display reads the kernel hostname once and accepts up to 64 printable non-space ASCII bytes. Other values show as unavailable. Nothing transmits the hostname. Treat optional local previews as machine-specific. Font parsing is confined to fixed system paths and limited file sizes. No remote fonts, clipboard, public listener, runtime network or telemetry are involved. See the [resolved dependency review](DEPENDENCY_REVIEW.md#t10-workspace-home).
 
 ## Controls required for later tasks
 

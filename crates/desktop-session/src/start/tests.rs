@@ -97,6 +97,7 @@ fn launch_uses_only_the_embedded_config_and_selected_environment() {
         "bindsym Control+Mod1+Shift+q exit",
         "mode work {",
         "mode confirm {",
+        "bindsym Mod4+h workspace number 1",
     ] {
         assert!(text.lines().any(|s| s == line), "{line}");
     }
@@ -104,6 +105,8 @@ fn launch_uses_only_the_embedded_config_and_selected_environment() {
     assert!(text.contains("set $terminal exec /usr/bin/printenv WAYLAND_DISPLAY"));
     assert_eq!(text.matches("mode confirm;").count(), 2);
     assert!(text.contains("bindsym Escape mode work;"));
+    assert!(text.contains("bindsym Mod4+t workspace number 2"));
+    assert!(text.contains(r#"for_window [app_id="^org\.eqooid\.WorkspaceHome$"] floating enable"#));
     let command = sway(&local, path, &config, &socket);
     assert_eq!(command.get_program(), "/usr/bin/sway");
     assert_eq!(
@@ -302,7 +305,7 @@ fn simulate(root: &Path, mode: &str, socket: &Path) {
     let mut request = [0; 14];
     stream.read_exact(&mut request).unwrap();
     assert_eq!(&request, b"i3-ipc\0\0\0\0\x08\0\0\0");
-    if !matches!(mode, "residue" | "windows") {
+    if matches!(mode, "bad" | "stall" | "ipc") {
         fs::remove_file(socket).unwrap();
     }
     let body: &[u8] = if mode == "bad" {
@@ -325,13 +328,51 @@ fn simulate(root: &Path, mode: &str, socket: &Path) {
     // Read EOF before exiting so the supervisor has already validated the
     // entire response and checked liveness.
     assert_eq!(stream.read(&mut [0; 1]).unwrap(), 0);
+    if mode == "bad" {
+        process::exit(0);
+    }
+    reply(&listener, b"exec /usr/bin/printenv WAYLAND_DISPLAY");
+    let display = root.join("wayland-7");
+    let wayland = UnixListener::bind(&display).unwrap();
+    announce();
+    let mut client = wayland.accept().unwrap().0;
+    if !matches!(mode, "windows" | "home-actions") {
+        fs::remove_file(&display).unwrap();
+    }
+    if !matches!(mode, "residue" | "windows" | "home-actions") {
+        fs::remove_file(socket).unwrap();
+    }
+    if mode.starts_with("home-") && mode != "home-actions" {
+        thread::sleep(Duration::from_secs(10));
+        process::exit(94);
+    }
+    // Harness output precedes the marker sent upon the supervisor's Active reply.
+    let mut byte = [0];
+    while byte[0] != b'!' {
+        client.read_exact(&mut byte).unwrap();
+    }
     match mode {
+        "home-actions" => {
+            for attempt in 1..=2 {
+                let _stream = wayland.accept().unwrap();
+                reply(&listener, b"workspace number 2");
+                reply(&listener, b"mode work");
+                if attempt == 1 {
+                    reply(&listener, b"mode default");
+                    reply(&listener, b"workspace number 1");
+                }
+            }
+            fs::remove_file(display).unwrap();
+            fs::remove_file(socket).unwrap();
+            thread::sleep(Duration::from_secs(10));
+            process::exit(93);
+        }
         "windows" => {
-            simulate_windows(root, &listener);
+            simulate_windows(root, &listener, &wayland);
             fs::remove_file(socket).unwrap();
             process::exit(0);
         }
-        "normal" | "bad" | "cleanup" => process::exit(0),
+        "normal" | "cleanup" => process::exit(0),
         "nonzero" | "residue" => process::exit(7),
         "signal" => {
             linux::test::signal_self();
@@ -349,35 +390,42 @@ fn simulate(root: &Path, mode: &str, socket: &Path) {
 
 // Exercise the actual request channel, peer checks and mode commands. The
 // outer supervisor timeout and fake's watchdog bound even a missing accept.
-fn simulate_windows(root: &Path, ipc: &UnixListener) {
+fn reply(ipc: &UnixListener, expected: &[u8]) {
+    let (mut stream, _) = ipc.accept().unwrap();
+    let mut header = [0; 14];
+    stream.read_exact(&mut header).unwrap();
+    assert_eq!(&header[..6], b"i3-ipc");
+    assert_eq!(header[6] as usize, expected.len());
+    assert_eq!(&header[7..], &[0; 7]);
+    let mut command = vec![0; expected.len()];
+    stream.read_exact(&mut command).unwrap();
+    assert_eq!(command, expected);
+    let body = br#"[ { "success": true } ]"#;
+    header[6] = body.len() as u8;
+    stream.write_all(&header).unwrap();
+    stream.write_all(body).unwrap();
+}
+
+fn announce() {
+    assert!(
+        Command::new("/usr/bin/printenv")
+            .arg("WAYLAND_DISPLAY")
+            .env("WAYLAND_DISPLAY", "wayland-7")
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+fn simulate_windows(root: &Path, ipc: &UnixListener, wayland: &UnixListener) {
     let path = root.join("wayland-7");
-    let wayland = UnixListener::bind(&path).unwrap();
     let request = || {
-        assert!(
-            Command::new("/usr/bin/printenv")
-                .arg("WAYLAND_DISPLAY")
-                .env("WAYLAND_DISPLAY", "wayland-7")
-                .status()
-                .unwrap()
-                .success()
-        );
-        wayland.accept().unwrap().0
+        announce();
+        let stream = wayland.accept().unwrap().0;
+        reply(ipc, b"workspace number 2");
+        stream
     };
-    let mode = |expected: &[u8]| {
-        let (mut stream, _) = ipc.accept().unwrap();
-        let mut header = [0; 14];
-        stream.read_exact(&mut header).unwrap();
-        assert_eq!(&header[..6], b"i3-ipc");
-        assert_eq!(header[6] as usize, expected.len());
-        assert_eq!(&header[7..], &[0; 7]);
-        let mut command = vec![0; expected.len()];
-        stream.read_exact(&mut command).unwrap();
-        assert_eq!(command, expected);
-        let body = br#"[ { "success": true } ]"#;
-        header[6] = body.len() as u8;
-        stream.write_all(&header).unwrap();
-        stream.write_all(body).unwrap();
-    };
+    let mode = |expected: &[u8]| reply(ipc, expected);
     let ready = |i| {
         let marker = root.join(format!("{i}"));
         let deadline = Instant::now() + Duration::from_secs(2);
@@ -395,6 +443,7 @@ fn simulate_windows(root: &Path, ipc: &UnixListener) {
     drop(request());
     mode(b"mode work");
     mode(b"mode default"); // missing executable
+    mode(b"workspace number 1");
     let mut first = request();
     mode(b"mode work");
     let (a, _) = ready(2);
@@ -406,6 +455,7 @@ fn simulate_windows(root: &Path, ipc: &UnixListener) {
     fs::remove_file(b).unwrap();
     assert_eq!(second.read(&mut [0]).unwrap(), 0);
     mode(b"mode default");
+    mode(b"workspace number 1");
     let _last = request();
     mode(b"mode work");
     ready(4);
@@ -431,7 +481,7 @@ fn supervise_case(root: &Path, mode: &str) {
     let mut session = Session::new(storage, &signals);
     let timeout = if mode == "stale" {
         Duration::from_millis(150)
-    } else if mode == "stall" {
+    } else if matches!(mode, "stall" | "home-timeout") {
         Duration::from_secs(1)
     } else {
         STARTUP
@@ -441,24 +491,29 @@ fn supervise_case(root: &Path, mode: &str) {
     let mut other = None;
     let mut launches = 0;
     let terminal = |storage: &mut runtime::Storage, _: &Path, name: &str| {
-        assert_eq!(mode, "windows");
+        assert!(matches!(mode, "windows" | "home-actions"));
         assert_eq!(name, "wayland-7");
         assert!(storage.foot_config().unwrap().is_file());
         launches += 1;
         if launches == 1 {
             return Ok(Command::new(root.join("missing-foot")));
         }
+        if mode == "home-actions" {
+            return Ok(sleeper());
+        }
         let mut cmd = fixture(root, "client");
         cmd.env("INDEX", launches.to_string());
         Ok(cmd)
     };
     let mut diagnostics = Vec::new();
+    let mut home = fixture(root, "home");
+    home.env("HOME_CASE", mode);
     let result = session.supervise(
         uid,
         timeout,
         &mut out,
         &mut diagnostics,
-        terminal,
+        (home, terminal),
         |config, ipc| {
             assert!(config.exists());
             socket = ipc.to_owned();
@@ -491,6 +546,10 @@ fn supervise_case(root: &Path, mode: &str) {
         },
     );
     let pid = session.child.as_ref().map(Child::id);
+    assert_eq!(
+        session.home.is_some(),
+        out.ends_with(b"Desktop session ready.\n") || matches!(mode, "home-timeout" | "home-start")
+    );
     if mode == "windows" {
         assert!(diagnostics.starts_with(b"Cannot start Foot."));
         assert_eq!(diagnostics.iter().filter(|b| **b == b'\n').count(), 1);
@@ -502,8 +561,16 @@ fn supervise_case(root: &Path, mode: &str) {
         linux::test::signal_self();
     }
     let outcome = session.finish(result.clone(), &mut err);
-    assert_eq!(launches, if mode == "windows" { 4 } else { 0 });
+    assert_eq!(
+        launches,
+        match mode {
+            "windows" => 4,
+            "home-actions" => 2,
+            _ => 0,
+        }
+    );
     assert!(session.terminals.empty());
+    assert!(session.home.is_none());
     if mode != "cleanup" {
         assert_eq!(outcome, result);
     }
@@ -517,7 +584,11 @@ fn supervise_case(root: &Path, mode: &str) {
     runtime::reserve(root, uid).unwrap();
     session.finish(Ok(()), &mut err).unwrap();
     let expected = match mode {
-        "normal" | "windows" => None,
+        "normal" | "windows" | "home-actions" => None,
+        "home-start" => Some("Workspace Home failed"),
+        "home-timeout" => Some("Workspace Home readiness timed out"),
+        "home-duplicate" => Some("protocol failure"),
+        "home-crash" => Some("exited unexpectedly"),
         "nonzero" | "residue" => Some("exit status: 7"),
         "signal" => Some("signal: 15"),
         "bad" => Some("IPC readiness request failed"),
@@ -546,6 +617,9 @@ fn supervise_case(root: &Path, mode: &str) {
             "normal"
                 | "windows"
                 | "nonzero"
+                | "home-actions"
+                | "home-crash"
+                | "home-duplicate"
                 | "residue"
                 | "signal"
                 | "int"
@@ -633,7 +707,9 @@ fn run_case(root: &Path, mode: &str) {
 fn simulated_compositor() {
     if let Ok(mode) = env::var("T08_CASE") {
         let root = PathBuf::from(env::var_os("T08_ROOT").unwrap());
-        if mode == "client" {
+        if mode == "home" {
+            simulate_home(&env::var("HOME_CASE").unwrap());
+        } else if mode == "client" {
             let index = env::var("INDEX").unwrap();
             assert!(matches!(index.as_str(), "2" | "3" | "4"));
             let fd = env::var("WAYLAND_SOCKET").unwrap();
@@ -665,6 +741,72 @@ fn simulated_compositor() {
         "normal", "normal", "nonzero", "signal", "bad", "stall", "residue",
     ] {
         run_case(path, mode);
+    }
+}
+
+fn simulate_home(mode: &str) {
+    use desktop_session::{Channel, Message::*};
+    use std::os::fd::AsFd;
+    let mut channel = Channel::new(UnixDatagram::from(
+        io::stdin().as_fd().try_clone_to_owned().unwrap(),
+    ))
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(6);
+    if mode == "home-start" {
+        process::exit(7);
+    }
+    if mode != "home-timeout" {
+        channel.send(Ready).unwrap();
+    }
+    let mut step = 0;
+    loop {
+        assert!(Instant::now() < deadline);
+        let Some(message) = channel.receive().unwrap() else {
+            pause(deadline);
+            continue;
+        };
+        if message == Shutdown {
+            process::exit(0);
+        }
+        if message == Active {
+            if mode == "home-crash" {
+                process::exit(9);
+            }
+            if mode == "home-duplicate" {
+                channel.send(Ready).unwrap();
+                continue;
+            }
+            io::stdout().write_all(b"!\n").unwrap();
+        }
+        if mode == "home-actions" {
+            let (expected, response) = [
+                (Active, OpenTerminal),
+                (Failed, OpenTerminal),
+                (Opened, RequestExit),
+                (Confirm, CancelExit),
+                (Cancelled, RequestExit),
+                (Confirm, ConfirmExit),
+            ][step];
+            assert_eq!(message, expected);
+            channel.send(response).unwrap();
+            step += 1;
+        }
+    }
+}
+
+#[test]
+fn required_home_handshake_actions_confirmation_and_failures() {
+    let PrivateDir(ref path, _) = PrivateDir::new();
+    let mut sentinel = Guard(sleeper().spawn().unwrap());
+    for mode in [
+        "home-start",
+        "home-timeout",
+        "home-duplicate",
+        "home-crash",
+        "home-actions",
+    ] {
+        run_case(path, mode);
+        assert!(sentinel.0.try_wait().unwrap().is_none());
     }
 }
 

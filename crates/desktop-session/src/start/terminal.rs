@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use std::{env, io};
 
 const FOOT: &str = "/usr/bin/foot";
+pub(super) const LIMIT: &str = "Close a terminal before opening another (limit 32).";
 pub(super) const UNAVAILABLE: &str = "Foot unavailable. Check installation and permissions of /usr/bin/foot, then retry Super+Enter.";
 const DISPLAY: &str = "Cannot verify Sway's Wayland connection. Retry Super+Enter.";
 const FAILED: &str =
@@ -22,7 +23,7 @@ fn trusted(path: &Path) -> bool {
     })
 }
 
-fn display(message: &[u8]) -> Option<&str> {
+pub(super) fn display(message: &[u8]) -> Option<&str> {
     let name = std::str::from_utf8(message).ok()?.strip_suffix('\n')?;
     let number = name.strip_prefix("wayland-")?;
     (!number.is_empty() && number.len() <= 10 && number.bytes().all(|c| c.is_ascii_digit()))
@@ -69,6 +70,21 @@ pub(super) fn prepare(
     Ok(command(&config, runtime, socket, name, &home))
 }
 
+pub(super) fn connect(
+    socket: &Path,
+    name: &str,
+    pid: u32,
+    uid: u32,
+) -> Result<std::os::unix::net::UnixStream, &'static str> {
+    let runtime = socket.parent().and_then(Path::parent).ok_or(DISPLAY)?;
+    let path = runtime.join(name);
+    let meta = path.symlink_metadata().map_err(|_| DISPLAY)?;
+    if !meta.file_type().is_socket() || meta.uid() != uid {
+        return Err(DISPLAY);
+    }
+    linux::connect_child(&path, pid, uid).map_err(|_| DISPLAY)
+}
+
 #[derive(Default)]
 pub(super) struct Terminals(Vec<Child>);
 
@@ -87,17 +103,13 @@ impl Terminals {
             return Ok(());
         };
         if self.0.len() >= 32 {
-            return Err("Close a terminal before opening another (limit 32).");
+            return Err(LIMIT);
         }
         let mut cmd = build(name)?;
-        let runtime = socket.parent().and_then(Path::parent).ok_or(DISPLAY)?;
-        let path = runtime.join(name);
-        let meta = path.symlink_metadata().map_err(|_| DISPLAY)?;
-        if !meta.file_type().is_socket() || meta.uid() != uid {
-            return Err(DISPLAY);
-        }
-        let stream = linux::connect_child(&path, pid, uid).map_err(|_| DISPLAY)?;
+        let stream = connect(socket, name, pid, uid)?;
         linux::wayland(&mut cmd, stream).map_err(|_| DISPLAY)?;
+        ipc::run(socket, pid, uid, "workspace number 2")
+            .map_err(|_| "Cannot switch to the terminal workspace. Retry Super+Enter.")?;
         if self.0.is_empty() {
             ipc::protect_exit(socket, pid, uid, true)
                 .map_err(|_| "Cannot enable terminal exit confirmation. Retry Super+Enter.")?;
@@ -117,12 +129,14 @@ impl Terminals {
     }
 
     // Report a transition to zero clients, not every child exit.
-    pub(super) fn reap(&mut self, err: &mut impl io::Write) -> io::Result<bool> {
+    pub(super) fn reap(&mut self, err: &mut impl io::Write) -> io::Result<(bool, bool)> {
         let had_windows = !self.0.is_empty();
+        let mut failed = false;
         let mut i = 0;
         while i < self.0.len() {
             if let Some(status) = self.0[i].try_wait()? {
                 if status.code() == Some(230) || status.code().is_none() {
+                    failed = true;
                     let _ = writeln!(
                         err,
                         "Foot exited unexpectedly ({status}). Check Foot and retry Super+Enter."
@@ -133,7 +147,7 @@ impl Terminals {
                 i += 1;
             }
         }
-        Ok(had_windows && self.0.is_empty())
+        Ok((had_windows && self.0.is_empty(), failed))
     }
 
     pub(super) fn shutdown(&mut self) -> Result<(), &'static str> {

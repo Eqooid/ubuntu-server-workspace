@@ -49,16 +49,24 @@ After readiness, the supervisor checks the display peer, switches Sway from `def
 
 On interruption the supervisor stops accepting requests and sends TERM to its Foot children before stopping Sway. On compositor exit it reaps or stops remaining terminals. All windows share 450 ms for graceful exit and 450 ms for reaping after targeted escalation. Forced closure or incomplete cleanup fails the session. Every direct child uses the parent-death safeguard. Shell jobs can hang up or detach and are outside the direct-child guarantee. No name or group sweeps are performed.
 
+## T10 Workspace Home
+
+`desktop-session` remains the default workspace member. Its standard-library library target defines the two-byte datagrams used by the supervisor and the separate `workspace-home` binary. Only the latter builds the graphical crates. No help, version, check or inactive path opens a display.
+
+After T06 preflight the supervisor checks the sibling executable and takes the existing reservation. After verified Sway readiness it asks that peer to run T09's fixed printenv helper once. The first valid numbered display is verified against the owned Sway child. Home inherits that connected stream and a private control endpoint. The original ten-second deadline includes startup of both processes. Home acknowledges readiness after XDG configure, a shared-memory commit and the first frame callback. The supervisor checks child liveness and acknowledges the active session. A frame callback alone cannot establish physical visibility.
+
+The foreground supervisor blocks on signalfd, Sway requests and Home together. Home actions reuse the same bounded standalone Foot launch, child tracking and exit protection as keyboard requests. Sway selects workspace 2 before launch. Returning to workspace 1 restores the compact floating window with app ID `org.eqooid.WorkspaceHome`. The floating rule only matches that ID. A failed launch or last terminal close requests a return to Home. Super+H and Super+T switch manually. This arrangement assumes the project's single-seat, single-output Sway configuration.
+
+Home's close and exit actions ask the supervisor to check its live terminal list. With children present it requests a separate confirmation. The safe choice is focused and covers the original click position. The two Sway exit chords still function independently in their original modes. On voluntary Home exit, interruption or failure the supervisor sends shutdown before stopping terminals and Sway. It allows Home 200 ms per stage before targeted TERM, KILL and final reap. Escalation is reported. When Home exits first during compositor teardown the controller allows up to 300 ms for Sway's own exit status. A surviving compositor with a failed client triggers cleanup and failure. No watchdog polls during active use.
+
+The client dispatches XKB keyboard events, pointer frames, output scale, XDG configure and supervisor replies in one blocking event loop. It paints only on changes, coalesces updates behind one frame callback and waits for release when both shared-memory buffers are busy. The renderer and hit testing share logical geometry. See [performance](PERFORMANCE.md#t10-workspace-home) and [security](SECURITY.md#t10-home-boundary).
+
 ## Development tooling
 
 `tools/workspace-benchmark` is a separate, manually invoked development executable. It reads Linux counters during a bounded window, writes local evidence and exits. Neither package depends on the other. The production CLI never starts the observer.
 
 ## Approved direction for later tasks
 
-T08 received conditional acceptance. [Exceptional recovery and T09 native validation](DEVELOPMENT.md#t08-shutdown-and-recovery) remain open. Future clients must start only after compositor readiness and remain within the controller's ownership boundary.
-
-Sway handles input, focus and windows. Foot is the first supported terminal. A future native Rust session information window will also be a client. Keep graphics and rendering dependencies isolated from informational operations. Release qualification still requires physical evidence.
-
-The GUI will present session state and keyboard-accessible controls. A possible later TUI may offer keyboard selection over shared operations without graphics. Neither interface may own independent host services. Work launched inside a session terminal can end with it. Existing server workloads and access through other consoles or SSH must survive session failure.
+T08 received conditional acceptance. [Exceptional recovery](DEVELOPMENT.md#t08-shutdown-and-recovery) and T10 native validation remain open. Future clients must start only after compositor readiness and remain within the controller's ownership boundary. Work launched inside a session terminal can end with it. Existing server workloads and access through other consoles or SSH must survive session failure.
 
 See [specification §§4–8 and 21](PROJECT_MASTER_SPECIFICATION.md) for lifecycle, interface boundaries and exclusions.
