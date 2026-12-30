@@ -128,9 +128,12 @@ fn runtime(uid: Option<u32>) -> Finding {
 fn compositor(executable: Option<bool>) -> Finding {
     match executable {
         Some(true) => Pass("Sway executable available."),
-        Some(false) => {
-            Fail("Sway unavailable. Install it through the supported installation procedure.")
-        }
+        Some(false) => match Path::new(SWAY).symlink_metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                Fail("Sway executable missing. Verify the system installation.")
+            }
+            _ => Fail("Cannot execute Sway. Check the system executable and access permissions."),
+        },
         None => Unknown("Cannot verify Sway access. Check GNU coreutils."),
     }
 }

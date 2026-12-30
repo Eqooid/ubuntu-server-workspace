@@ -2,7 +2,7 @@
 
 [Eqooid/ubuntu-server-workspace](https://github.com/Eqooid/ubuntu-server-workspace) develops a lightweight desktop for x86_64 Ubuntu Server 24.04 LTS. The server boots to a shell and independent workloads continue without a desktop.
 
-**T07 · 0.1.0-dev** adds manual foreground startup of an empty Sway session. Native verification of the Rust launcher is pending. This development build has no production or hardware certification. Licensing remains undecided.
+**T08 · 0.1.0-dev** adds bounded shutdown and recovery to the foreground Sway launcher. The owner verified normal T07 startup and exit on physical Ubuntu hardware. Native T08 verification remains pending. This development build has no production or hardware certification. Licensing remains undecided.
 
 The planned v0.1.0 release adds manual startup from a local console, an existing Wayland compositor, terminal access, one native Rust window and clean return to the shell.
 
@@ -27,7 +27,7 @@ Run `desktop-session check` in the foreground as an ordinary user on the active 
 | Exit | Meaning |
 |---|---|
 | 0 | Help, version, successful check or orderly desktop exit. Status goes to stdout. |
-| 1 | Unsupported platform, failed or uncertain prerequisite, duplicate session, startup, output or cleanup failure, or abnormal exit. Diagnostics go to stderr. |
+| 1 | Unsupported platform, failed or uncertain prerequisite, duplicate session, startup, output or cleanup failure, interruption or abnormal exit. Diagnostics go to stderr. |
 | 2 | Unknown or extra argument. A usage diagnostic goes to stderr. |
 
 The report stays on one stream. `[PASS]` and `[WARN]` allow success. `[FAIL]` and `[UNKNOWN]` block readiness. Follow the indicated next step and rerun the check. No installation, repair or graphical startup occurs.
@@ -44,7 +44,15 @@ From an active local text VT on a prepared Ubuntu Server host, run `desktop-sess
 
 Expect an empty display with no terminal, bar or wallpaper. Use **Super+Shift+E** or **Ctrl+Alt+Shift+Q** to exit directly and return to the invoking shell. The launcher verifies a response from its own Sway process and waits for it to exit. A second start cannot take over the reservation.
 
-The minimal [configuration](experiments/sway/config) is embedded in the executable. Startup leaves user and system configuration alone. See [session ownership and limitations](docs/ARCHITECTURE.md#t07-foreground-session) before testing. Crash and interruption recovery remain unqualified.
+The minimal [configuration](experiments/sway/config) is embedded in the executable. Startup leaves user and system configuration alone.
+
+## Shutdown and recovery
+
+Use either exit shortcut for a normal shutdown. The launcher waits for Sway and removes its private configuration before reporting success. SIGINT, SIGTERM or a terminal hangup (SIGHUP) interrupts the launcher and returns 1 even if Sway then exits cleanly. On interruption or failed startup the launcher requests termination of its own child, allows one second for exit and, if necessary, allows one more second after forced termination.
+
+If the display or keyboard stops responding, use an alternate text VT or existing SSH access. Check the original shell, VT, account, process start times, parent relationship and exact executable and configuration arguments. Prefer the exit shortcut if Sway still responds. Only with authorization and a uniquely identified live supervisor, request SIGTERM for that single supervisor. If it died and Sway survived, independently verify the orphan against the original session before requesting authorized termination of that one process. Stop if ownership is uncertain.
+
+A killed supervisor cannot run cleanup. Check for surviving processes, device holders and leftover files immediately and again after 60 seconds. Leave unknown files, sockets and locks alone. A fresh start uses a new private directory and requires no stale-file deletion. Retry from the original local VT only after confirming the old session is gone and `desktop-session check` succeeds. See [ownership and recovery limits](docs/ARCHITECTURE.md#t08-shutdown-and-recovery).
 
 ## Environment audit
 

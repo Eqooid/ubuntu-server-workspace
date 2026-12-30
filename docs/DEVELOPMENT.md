@@ -96,6 +96,18 @@ Automated Linux tests use private directories, ordinary child processes and a te
 4. Use Super+Shift+E. Immediately check `echo "$?"` for 0, confirm the original shell and VT, then check for surviving owned processes, config, IPC and Wayland files immediately and after 60 seconds. Confirm SSH and independent workloads remain available. Repeat with Ctrl+Alt+Shift+Q and verify a new reservation succeeds.
 5. If a session fails, preserve the diagnostics privately and inspect ownership before retrying. Never delete unknown sockets or kill processes by name. Leave fault injection, interruption and crash qualification to T08.
 
+### T08 shutdown and recovery
+
+The owner accepted T07 on physical Ubuntu hardware with 65 passing tests, zero third-party Rust dependencies, a 632,736-byte release executable and approximately 649 KiB supervisor idle PSS. Normal graphical startup, exit, original shell and terminal continuity, and immediate and delayed cleanup were verified. Preserve that result as a T07 reference. Compare binary sizes only for matching compiler, target and build settings.
+
+Run `cargo test --locked -p desktop-session --bin desktop-session start::` for the Linux lifecycle cases. These headless tests use private directories, a simulated IPC peer, isolated supervisor processes and bounded waits. They exercise signals, forced shutdown, parent death, reservation reuse and unrelated resources without launching Sway. They cannot establish real console or graphics recovery.
+
+On the Windows checkout under WSL2, stable Rust 1.101.0 with `rust-lld` and target `x86_64-unknown-linux-musl` produced a 757,928-byte T07 release executable at `2ed6d06` and a 774,856-byte T08 release executable (+16,928 bytes, 2.23%). All 67 workspace tests passed in that Linux environment. Windows-native compilation and native Ubuntu T08 size, PSS and graphical behavior remain unverified.
+
+After GitHub review and separate owner authorization on physical Ubuntu Server, repeat the T06 and T07 checks above. Record the toolchain, build settings, size, idle PSS, shutdown latency and comparison conditions. For each separately approved interruption or crash case, record the original session identities, triggering event, receipt of diagnostics, exit status, escalation if any and actual recovery steps. Include startup interruption, active interruption, unexpected compositor exit and supervisor loss. Never assume a surviving PID belongs to the trial.
+
+Verify keyboard and VT recovery, original shell continuity, a fresh reservation, SSH access and independent workload health. Inspect processes, device holders, runtime directories, locks and sockets immediately and after 60 seconds. Record residuals and visibility limits. Follow [manual recovery guidance](../README.md#shutdown-and-recovery) if uncertain. Fault injection and real compositor termination require explicit authorization.
+
 ### Outstanding qualification
 
 Check the [T05 decision and NV01 obligations](SWAY_EXPERIMENT.md) before relying on graphical behavior. Run the relevant native checks under separate authorization when a task depends on unresolved hardware behavior. All NV01 items are required before final release qualification. T11 and the existing release gates still apply.
@@ -104,4 +116,4 @@ Check the [T05 decision and NV01 obligations](SWAY_EXPERIMENT.md) before relying
 
 Write clear English and idiomatic safe Rust. Keep parsing separate from I/O, return expected errors explicitly and avoid panics on external input. Use native arguments, escape diagnostics and keep changes focused.
 
-T07 uses the Rust standard library and a small Linux ABI wrapper. See [security boundaries](SECURITY.md) for that wrapper and the Ubuntu utilities used by diagnostics. Keep Cargo.lock under version control and let Cargo generate it. Later dependencies need separate approval and the review in specification §8. Explain alternatives, source, maintenance, license, security, default features, transitive cost, binary size, runtime impact and removal. Review lockfile changes alongside the manifest.
+T08 uses the Rust standard library and a small Linux ABI wrapper. See [security boundaries](SECURITY.md) for that wrapper and the Ubuntu utilities used by diagnostics. Keep Cargo.lock under version control and let Cargo generate it. Later dependencies need separate approval and the review in specification §8. Explain alternatives, source, maintenance, license, security, default features, transitive cost, binary size, runtime impact and removal. Review lockfile changes alongside the manifest.

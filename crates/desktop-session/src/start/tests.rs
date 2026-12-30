@@ -1,5 +1,5 @@
 use super::*;
-use std::fs::{self, DirBuilder, Permissions};
+use std::fs::{self, DirBuilder, File, Permissions};
 use std::io::Read;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
@@ -14,7 +14,7 @@ impl PrivateDir {
     fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let path = env::temp_dir().join(format!(
-            "t07-{}-{}",
+            "t08-{}-{}",
             process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
@@ -26,7 +26,9 @@ impl PrivateDir {
 
 impl Drop for PrivateDir {
     fn drop(&mut self) {
-        fs::remove_dir(&self.0).unwrap();
+        if !thread::panicking() {
+            fs::remove_dir(&self.0).unwrap();
+        }
     }
 }
 
@@ -77,229 +79,453 @@ fn launch_uses_only_the_embedded_config_and_selected_environment() {
         uid,
         seat: "seat-lab".into(),
     };
-    runtime::with_config(path, &mut Vec::new(), |config, socket| {
-        assert_eq!(config.metadata().unwrap().mode() & 0o777, 0o600);
-        assert_eq!(
-            config.parent().unwrap().metadata().unwrap().mode() & 0o777,
-            0o700
-        );
-        let text = fs::read_to_string(config).unwrap();
-        assert_eq!(
-            text.lines()
-                .filter(|line| !line.is_empty() && !line.starts_with('#'))
-                .collect::<Vec<_>>(),
-            [
-                "swaynag_command -",
-                "swaybg_command -",
-                "xwayland disable",
-                "bindsym Mod4+Shift+e exit",
-                "bindsym Control+Mod1+Shift+q exit"
-            ]
-        );
-        let command = sway(&local, path, config, socket);
-        assert_eq!(command.get_program(), "/usr/bin/sway");
-        assert_eq!(
-            command.get_args().collect::<Vec<_>>(),
-            ["-c".as_ref(), config.as_os_str()]
-        );
-        assert_eq!(command.get_current_dir(), Some(path.as_path()));
-        let vars = command
-            .get_envs()
-            .map(|(k, v)| (k.to_str().unwrap(), v.unwrap()))
-            .collect::<std::collections::BTreeMap<_, _>>();
-        assert_eq!(vars["SWAYSOCK"], socket.as_os_str());
-        assert_eq!(vars["XDG_SEAT"], "seat-lab");
-        assert_eq!(vars["XDG_RUNTIME_DIR"], path.as_os_str());
-        assert!(vars.keys().all(|k| matches!(
-            *k,
-            "HOME" | "LANG" | "PATH" | "SWAYSOCK" | "XDG_SEAT" | "XDG_RUNTIME_DIR"
-        )));
-        Ok(())
-    })
-    .unwrap();
+    let mut storage = runtime::Storage::create(path, uid).unwrap();
+    let (config, socket) = storage.prepare().unwrap();
+    assert_eq!(config.metadata().unwrap().mode() & 0o777, 0o600);
+    assert_eq!(
+        config.parent().unwrap().metadata().unwrap().mode() & 0o777,
+        0o700
+    );
+    let text = fs::read_to_string(&config).unwrap();
+    assert_eq!(
+        text.lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .collect::<Vec<_>>(),
+        [
+            "swaynag_command -",
+            "swaybg_command -",
+            "xwayland disable",
+            "bindsym Mod4+Shift+e exit",
+            "bindsym Control+Mod1+Shift+q exit"
+        ]
+    );
+    let command = sway(&local, path, &config, &socket);
+    assert_eq!(command.get_program(), "/usr/bin/sway");
+    assert_eq!(
+        command.get_args().collect::<Vec<_>>(),
+        ["-c".as_ref(), config.as_os_str()]
+    );
+    assert_eq!(command.get_current_dir(), Some(path.as_path()));
+    let vars = command
+        .get_envs()
+        .map(|(k, v)| (k.to_str().unwrap(), v.unwrap()))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    assert_eq!(vars["SWAYSOCK"], socket.as_os_str());
+    assert_eq!(vars["XDG_SEAT"], "seat-lab");
+    assert_eq!(vars["XDG_RUNTIME_DIR"], path.as_os_str());
+    assert!(vars.keys().all(|k| matches!(
+        *k,
+        "HOME" | "LANG" | "PATH" | "SWAYSOCK" | "XDG_SEAT" | "XDG_RUNTIME_DIR"
+    )));
+    storage.cleanup().unwrap();
 }
 
 #[test]
-fn missing_executable_releases_owned_config_and_preserves_old_files() {
+fn replaced_config_or_link_is_never_unlinked() {
     let PrivateDir(ref path, uid) = PrivateDir::new();
-    let old = path.join("old");
-    fs::write(&old, "keep").unwrap();
-    let result = runtime::with_config(path, &mut Vec::new(), |config, socket| {
-        assert!(config.exists());
-        assert!(runtime::with_config(path, &mut Vec::new(), |_, _| panic!()).is_err());
-        supervise(
-            &mut Command::new(path.join("missing")),
-            socket,
-            uid,
-            STARTUP,
-            &mut Vec::new(),
-        )
-    });
-    assert_eq!(result, Err("Cannot launch Sway."));
-    assert_eq!(fs::read_to_string(&old).unwrap(), "keep");
-    fs::remove_file(old).unwrap();
+    let sentinel = path.join("keep");
+    fs::write(&sentinel, "foreign").unwrap();
+    for link in [false, true] {
+        let mut storage = runtime::Storage::create(path, uid).unwrap();
+        let (config, _) = storage.prepare().unwrap();
+        fs::remove_file(&config).unwrap();
+        if link {
+            symlink(&sentinel, &config).unwrap();
+        } else {
+            fs::write(&config, "foreign").unwrap();
+        }
+        assert!(storage.cleanup().is_err());
+        assert_eq!(fs::read(&config).unwrap(), b"foreign");
+        assert_eq!(config.is_symlink(), link);
+        fs::remove_file(&config).unwrap();
+        fs::remove_dir(config.parent().unwrap()).unwrap();
+    }
+    fs::remove_file(sentinel).unwrap();
 }
 
 #[test]
-fn replaced_config_survives_and_cleanup_failure_is_separate() {
-    let PrivateDir(ref path, _) = PrivateDir::new();
-    let mut replacement = PathBuf::new();
-    let mut err = Vec::new();
-    let result = runtime::with_config(path, &mut err, |config, _| {
-        fs::remove_file(config).unwrap();
-        fs::write(config, "foreign").unwrap();
-        replacement = config.to_owned();
-        Err("original failure")
-    });
-    assert_eq!(result, Err("original failure"));
-    assert!(err.starts_with(b"Cleanup incomplete"));
-    assert_eq!(fs::read(&replacement).unwrap(), b"foreign");
-    fs::remove_file(&replacement).unwrap();
-    fs::remove_dir(replacement.parent().unwrap()).unwrap();
+fn cleanup_accepts_unlinked_resources_but_reports_renames() {
+    let PrivateDir(ref path, uid) = PrivateDir::new();
+    let mut storage = runtime::Storage::create(path, uid).unwrap();
+    let (config, _) = storage.prepare().unwrap();
+    let moved = path.join("moved-config");
+    fs::rename(&config, &moved).unwrap();
+    assert!(storage.cleanup().is_err());
+    assert!(moved.is_file());
+    fs::remove_file(moved).unwrap();
+    storage.cleanup().unwrap();
+    storage.cleanup().unwrap();
+}
+
+#[test]
+fn cleanup_does_not_follow_replaced_session_or_runtime_directory() {
+    let PrivateDir(ref path, uid) = PrivateDir::new();
+    let root = path.join("runtime");
+    let moved = path.join("moved");
+    DirBuilder::new().mode(0o700).create(&root).unwrap();
+    for replace_root in [false, true] {
+        let mut storage = runtime::Storage::create(&root, uid).unwrap();
+        let (config, _) = storage.prepare().unwrap();
+        let original = if replace_root {
+            &root
+        } else {
+            config.parent().unwrap()
+        };
+        fs::rename(original, &moved).unwrap();
+        symlink(&moved, original).unwrap();
+        assert!(storage.cleanup().is_err());
+        assert!(config.exists());
+        fs::remove_file(original).unwrap();
+        fs::rename(&moved, original).unwrap();
+        storage.cleanup().unwrap();
+    }
+    fs::remove_dir(root).unwrap();
+}
+
+#[test]
+fn stale_directories_wayland_and_unrelated_entries_survive() {
+    let PrivateDir(ref path, uid) = PrivateDir::new();
+    let old = path.join(format!("desktop-session-{}", process::id()));
+    fs::create_dir(&old).unwrap();
+    let wayland = path.join("wayland-1");
+    let _listener = UnixListener::bind(&wayland).unwrap();
+    let mut storage = runtime::Storage::create(path, uid).unwrap();
+    let (config, socket) = storage.prepare().unwrap();
+    let file = config.with_file_name("foreign");
+    fs::write(&file, "keep").unwrap();
+    let _other = UnixListener::bind(&socket).unwrap();
+    assert!(storage.cleanup().is_err());
+    assert!(!config.exists());
+    assert_eq!(fs::read(&file).unwrap(), b"keep");
+    fs::remove_file(file).unwrap();
+    fs::remove_file(socket).unwrap();
+    storage.cleanup().unwrap();
+    fs::remove_file(wayland).unwrap();
+    fs::remove_dir(old).unwrap();
 }
 
 fn sleeper() -> Command {
     let mut command = Command::new("/usr/bin/sleep");
-    command.arg("30");
+    command.arg("15");
     command
 }
 
-#[test]
-fn cleanup_does_not_follow_a_replaced_directory() {
-    let PrivateDir(ref path, _) = PrivateDir::new();
-    let moved = path.join("moved");
-    let mut link = PathBuf::new();
-    let result = runtime::with_config(path, &mut Vec::new(), |config, _| {
-        link = config.parent().unwrap().to_owned();
-        fs::rename(&link, &moved).unwrap();
-        symlink(&moved, &link).unwrap();
-        Ok(())
+// Only the private direct children of these tests can be signalled. Bound the
+// outer wait even if the production supervisor stops responding.
+struct Guard(Child);
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(None)) {
+            let _ = self.0.kill();
+            let _ = reaped(&mut self.0);
+        }
+    }
+}
+
+fn fixture(root: &Path, mode: &str) -> Command {
+    let mut cmd = Command::new(env::current_exe().unwrap());
+    cmd.args([
+        "--exact",
+        "start::tests::simulated_compositor",
+        "--nocapture",
+    ])
+    .env("T08_ROOT", root)
+    .env("T08_CASE", mode)
+    .stdout(Stdio::null());
+    cmd
+}
+
+fn simulate(root: &Path, mode: &str, socket: &Path) {
+    // Bound accept, reads and deliberately stalled peers even if the
+    // supervisor disappears. The test harness runs only this one case.
+    thread::spawn(|| {
+        thread::sleep(Duration::from_secs(12));
+        process::exit(98);
     });
-    assert!(result.is_err());
-    fs::remove_file(link).unwrap();
-    fs::remove_file(moved.join("config")).unwrap();
-    fs::remove_dir(moved).unwrap();
+    assert!(runtime::reserve(root, root.metadata().unwrap().uid()).is_err());
+    // Check the exec boundary before changing dispositions in any fake.
+    let status = fs::read_to_string("/proc/thread-self/status").unwrap();
+    for field in ["SigBlk:", "SigIgn:"] {
+        let mask = status
+            .lines()
+            .find_map(|line| line.strip_prefix(field))
+            .unwrap();
+        let mask = u64::from_str_radix(mask.trim(), 16).unwrap();
+        for number in [1, 2, 15, 17] {
+            assert_eq!(mask & (1 << (number - 1)), 0, "{field} signal {number}");
+        }
+    }
+    let listener = UnixListener::bind(socket).unwrap();
+    let (mut stream, _) = listener.accept().unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut request = [0; 14];
+    stream.read_exact(&mut request).unwrap();
+    assert_eq!(&request, b"i3-ipc\0\0\0\0\x08\0\0\0");
+    if mode != "residue" {
+        fs::remove_file(socket).unwrap();
+    }
+    stream.write_all(b"i3-ipc\x0d\0\0\0\x08\0\0\0").unwrap();
+    if mode == "ipc" || mode == "stall" {
+        fs::write(root.join("phase"), "ipc").unwrap();
+        thread::sleep(Duration::from_secs(10));
+        process::exit(97);
+    }
+    if mode == "ignore" {
+        linux::test::ignore_term();
+    }
+    let body = if mode == "bad" {
+        b"[ \"invalid\" ]"
+    } else {
+        b"[ \"default\" ]"
+    };
+    stream.write_all(body).unwrap();
+    // Read EOF before exiting so the supervisor has already validated the
+    // entire response and checked liveness.
+    assert_eq!(stream.read(&mut [0; 1]).unwrap(), 0);
+    match mode {
+        "normal" | "bad" | "cleanup" => process::exit(0),
+        "nonzero" | "residue" => process::exit(7),
+        "signal" => {
+            linux::test::signal_self();
+            process::exit(96);
+        }
+        _ => {
+            let alive = File::create(root.join("alive")).unwrap();
+            alive.try_lock().unwrap();
+            fs::write(root.join("phase"), "active").unwrap();
+            thread::sleep(Duration::from_secs(10));
+            process::exit(95);
+        }
+    }
 }
 
-#[test]
-fn early_exit_cannot_establish_readiness() {
-    let PrivateDir(ref path, uid) = PrivateDir::new();
+fn supervise_case(root: &Path, mode: &str) {
+    let signals = linux::Signals::install().unwrap();
+    let uid = root.metadata().unwrap().uid();
+    let storage = runtime::Storage::create(root, uid).unwrap();
+    let mut session = Session::new(storage, &signals);
+    let timeout = if mode == "stale" {
+        Duration::from_millis(150)
+    } else if mode == "stall" {
+        Duration::from_secs(1)
+    } else {
+        STARTUP
+    };
     let mut out = Vec::new();
-    let result = supervise(
-        &mut Command::new("/usr/bin/true"),
-        &path.join("ipc"),
-        uid,
-        STARTUP,
-        &mut out,
-    );
-    assert_eq!(
-        result,
-        Err("Sway exited before desktop readiness was confirmed.")
-    );
-    assert_eq!(out, b"Starting desktop session...\n");
-}
-
-#[test]
-fn timeout_reaps_only_the_owned_child_and_preserves_stale_socket() {
-    let PrivateDir(ref path, uid) = PrivateDir::new();
-    let socket = path.join("ipc");
-    drop(UnixListener::bind(&socket).unwrap());
-    let mut sentinel = sleeper().spawn().unwrap();
-    let mut child = sleeper().spawn().unwrap();
-    let result = ipc::wait(
-        &mut child,
-        &socket,
-        uid,
-        Instant::now() + Duration::from_millis(100),
-    );
-    let cleaned = stop(&mut child);
-    let sentinel_alive = sentinel.try_wait().unwrap().is_none();
-    stop(&mut sentinel);
-    assert_eq!(result, Err("Timed out waiting for Sway readiness."));
-    assert!(cleaned && child.try_wait().unwrap().is_some());
-    assert!(sentinel_alive);
-    fs::remove_file(socket).unwrap();
-}
-
-#[test]
-fn rejects_unrelated_listener_and_symlink_without_sending_a_request() {
-    let PrivateDir(ref path, uid) = PrivateDir::new();
-    let socket = path.join("ipc");
-    let listener = UnixListener::bind(&socket).unwrap();
-    let link = path.join("link");
-    symlink(&socket, &link).unwrap();
-    for file in [&link, &socket] {
-        let result = supervise(&mut sleeper(), file, uid, STARTUP, &mut Vec::new());
-        assert_eq!(
-            result,
-            Err("Cannot verify the Sway IPC socket and child identity.")
+    let mut socket = PathBuf::new();
+    let mut other = None;
+    let result = session.supervise(uid, timeout, &mut out, |config, ipc| {
+        assert!(config.exists());
+        socket = ipc.to_owned();
+        match mode {
+            "start" => linux::test::signal_self(),
+            "missing" => return Command::new(root.join("missing")),
+            "denied" => return Command::new(config),
+            "early" => return Command::new("/usr/bin/true"),
+            "stale" => {
+                drop(UnixListener::bind(ipc).unwrap());
+                return sleeper();
+            }
+            "link" | "foreign" => {
+                let path = if mode == "link" {
+                    root.join("other")
+                } else {
+                    ipc.to_owned()
+                };
+                other = Some(UnixListener::bind(&path).unwrap());
+                if mode == "link" {
+                    symlink(path, ipc).unwrap();
+                }
+                return sleeper();
+            }
+            _ => {}
+        }
+        let mut cmd = fixture(root, mode);
+        cmd.env("T08_SOCKET", ipc);
+        cmd
+    });
+    let pid = session.child.as_ref().map(Child::id);
+    assert!(runtime::reserve(root, uid).is_err());
+    let mut err = Vec::new();
+    if mode == "cleanup" {
+        assert!(result.is_ok());
+        linux::test::signal_self();
+    }
+    let outcome = session.finish(result.clone(), &mut err);
+    if mode != "cleanup" {
+        assert_eq!(outcome, result);
+    }
+    assert!(session.child.is_none());
+    if let Some(pid) = pid {
+        assert!(
+            !Path::new(&format!("/proc/{pid}")).exists(),
+            "child unreaped"
         );
     }
-    listener.set_nonblocking(true).unwrap();
-    let (mut connection, _) = listener.accept().unwrap();
-    assert_eq!(connection.read(&mut [0; 1]).unwrap(), 0);
-    assert!(listener.accept().is_err());
-    fs::remove_file(link).unwrap();
-    fs::remove_file(socket).unwrap();
+    runtime::reserve(root, uid).unwrap();
+    session.finish(Ok(()), &mut err).unwrap();
+    let expected = match mode {
+        "normal" => None,
+        "nonzero" | "residue" => Some("exit status: 7"),
+        "signal" => Some("signal: 15"),
+        "bad" => Some("IPC readiness request failed"),
+        "stall" | "stale" => Some("Timed out waiting"),
+        "foreign" | "link" => Some("Cannot verify the Sway IPC socket"),
+        "int" => Some("SIGINT"),
+        "hup" => Some("SIGHUP"),
+        "term" | "start" | "ipc" | "ignore" | "cleanup" => Some("SIGTERM"),
+        "missing" => Some("executable missing"),
+        "denied" => Some("Permission denied"),
+        "early" => Some("exited before"),
+        _ => panic!("unexpected test mode"),
+    };
+    if let Some(cause) = expected {
+        assert!(
+            outcome.as_ref().unwrap_err().contains(cause),
+            "{mode}: {outcome:?}"
+        );
+    } else {
+        outcome.unwrap();
+    }
+    assert_eq!(
+        out.ends_with(b"Desktop session ready.\n"),
+        matches!(
+            mode,
+            "normal"
+                | "nonzero"
+                | "residue"
+                | "signal"
+                | "int"
+                | "term"
+                | "hup"
+                | "ignore"
+                | "cleanup"
+        ),
+        "{mode}"
+    );
+    match mode {
+        "residue" | "link" | "foreign" | "stale" => {
+            assert!(err.starts_with(b"Cleanup incomplete"));
+            if let Some(listener) = other {
+                listener.set_nonblocking(true).unwrap();
+                if mode == "foreign" {
+                    let (mut connection, _) = listener.accept().unwrap();
+                    connection.set_nonblocking(true).unwrap();
+                    assert_eq!(connection.read(&mut [0; 1]).unwrap(), 0);
+                } else {
+                    fs::remove_file(root.join("other")).unwrap();
+                }
+                assert!(listener.accept().is_err());
+            }
+            fs::remove_file(&socket).unwrap();
+            fs::remove_dir(socket.parent().unwrap()).unwrap();
+        }
+        "ignore" => assert!(err.starts_with(b"Graceful Sway shutdown timed out")),
+        _ => assert!(err.is_empty(), "{mode}: {}", String::from_utf8_lossy(&err)),
+    }
 }
 
-// Re-execute this test alone as a real child so SO_PEERCRED observes its PID.
-// Wait for the supervisor to close the successful probe before exiting.
+fn run_case(root: &Path, mode: &str) {
+    let mut child = Guard(linux::test::supervisor(&mut fixture(root, mode)));
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let phase = root.join("phase");
+    let mut sent = false;
+    let status = loop {
+        if let Some(status) = child.0.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "{mode} supervisor timed out");
+        if !sent && phase.exists() && mode != "stall" {
+            if mode == "death" {
+                child.0.kill().unwrap();
+            } else {
+                linux::test::interrupt(&mut child.0, mode);
+            }
+            sent = true;
+        }
+        pause(deadline);
+    };
+    if mode == "death" {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(status.signal(), Some(9));
+        // A lock held exclusively by the live fake is independent of the
+        // session reservation. Never signal an orphan by a recorded PID.
+        let alive = File::open(root.join("alive")).unwrap();
+        let until = Instant::now() + Duration::from_secs(2);
+        while alive.try_lock().is_err() {
+            assert!(Instant::now() < until, "parent death did not stop the fake");
+            pause(until);
+        }
+        let uid = root.metadata().unwrap().uid();
+        let mut fresh = runtime::Storage::create(root, uid).unwrap();
+        fresh.cleanup().unwrap();
+        let stale = fs::read_dir(root)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.is_dir())
+            .unwrap();
+        fs::remove_file(stale.join("config")).unwrap();
+        fs::remove_dir(stale).unwrap();
+    } else {
+        assert!(status.success(), "{mode}: {status}");
+    }
+    for path in [phase, root.join("alive")] {
+        if path.exists() {
+            fs::remove_file(path).unwrap();
+        }
+    }
+}
+
 #[test]
 fn simulated_compositor() {
-    if let Some(mode) = env::var_os("T07_TEST_REPLY") {
-        let path = PathBuf::from(env::var_os("T07_TEST_SOCKET").unwrap());
-        let runtime = path.parent().unwrap();
-        assert_eq!(
-            runtime::reserve(runtime, runtime.metadata().unwrap().uid()).unwrap_err(),
-            "A desktop session is already running."
-        );
-        let listener = UnixListener::bind(&path).unwrap();
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut request = [0; 14];
-        stream.read_exact(&mut request).unwrap();
-        assert_eq!(&request, b"i3-ipc\0\0\0\0\x08\0\0\0");
-        stream.write_all(b"i3-ipc\x0d\0\0\0\x08\0\0\0").unwrap();
-        if mode != "stall" {
-            let body = if mode == "bad" {
-                b"[ \"invalid\" ]"
-            } else {
-                b"[ \"default\" ]"
-            };
-            stream.write_all(body).unwrap();
-        }
-        assert_eq!(stream.read(&mut [0; 1]).unwrap(), 0);
-        process::exit(if mode == "nonzero" { 7 } else { 0 });
-    }
-
-    for (mode, expected) in [
-        ("normal", Ok(())),
-        ("nonzero", Err("Sway exited abnormally.")),
-        ("bad", Err("Sway IPC readiness request failed.")),
-        ("stall", Err("Timed out waiting for Sway readiness.")),
-    ] {
-        let PrivateDir(ref path, uid) = PrivateDir::new();
-        let socket = path.join("ipc");
-        let mut cmd = Command::new(env::current_exe().unwrap());
-        cmd.args(["--exact", "start::tests::simulated_compositor"])
-            .env("T07_TEST_SOCKET", &socket)
-            .env("T07_TEST_REPLY", mode)
-            .stdout(Stdio::null());
-        let timeout = if mode == "stall" {
-            Duration::from_secs(1)
+    if let Ok(mode) = env::var("T08_CASE") {
+        let root = PathBuf::from(env::var_os("T08_ROOT").unwrap());
+        if let Some(socket) = env::var_os("T08_SOCKET") {
+            simulate(&root, &mode, Path::new(&socket));
         } else {
-            STARTUP
-        };
-        let mut out = Vec::new();
-        let reservation = runtime::reserve(path, uid).unwrap();
-        let result = supervise(&mut cmd, &socket, uid, timeout, &mut out);
-        drop(reservation);
-        runtime::reserve(path, uid).unwrap();
-        fs::remove_file(socket).unwrap();
-        assert_eq!(result, expected, "{mode}");
-        assert_eq!(
-            out.ends_with(b"Desktop session ready.\n"),
-            matches!(mode, "normal" | "nonzero")
-        );
+            supervise_case(&root, &mode);
+        }
+        return;
     }
+    let PrivateDir(ref path, _) = PrivateDir::new();
+    for mode in [
+        "normal", "normal", "nonzero", "signal", "bad", "stall", "residue",
+    ] {
+        run_case(path, mode);
+    }
+}
+
+#[test]
+fn partial_start_and_interrupted_start_release_the_reservation() {
+    let PrivateDir(ref path, _) = PrivateDir::new();
+    for mode in ["early", "missing", "denied", "start", "ipc"] {
+        run_case(path, mode);
+    }
+}
+
+#[test]
+fn stale_socket_and_unverified_peers_receive_no_request_and_are_preserved() {
+    let PrivateDir(ref path, _) = PrivateDir::new();
+    for mode in ["link", "foreign", "stale"] {
+        run_case(path, mode);
+    }
+}
+
+#[test]
+fn interruptions_and_escalation_spare_unrelated_processes() {
+    let PrivateDir(ref path, _) = PrivateDir::new();
+    let mut sentinel = Guard(sleeper().spawn().unwrap());
+    for mode in ["int", "term", "hup", "ignore", "cleanup"] {
+        run_case(path, mode);
+        assert!(sentinel.0.try_wait().unwrap().is_none());
+    }
+}
+
+#[test]
+fn supervisor_death_signals_only_the_compositor_and_allows_a_fresh_start() {
+    let PrivateDir(ref path, _) = PrivateDir::new();
+    run_case(path, "death");
 }

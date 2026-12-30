@@ -17,31 +17,47 @@ const STARTUP: Duration = Duration::from_secs(10);
 const OUTPUT_ERROR: &str = "Cannot write desktop session status.";
 
 pub fn run() -> ExitCode {
-    match start(&mut io::stdout().lock()) {
+    let mut err = io::stderr().lock();
+    match start(&mut io::stdout().lock(), &mut err) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
-            let _ = writeln!(io::stderr(), "{message}");
+            let _ = writeln!(err, "{message}");
             ExitCode::FAILURE
         }
     }
 }
 
-fn start(out: &mut impl Write) -> Result<(), &'static str> {
-    let local = readiness::for_start()?;
+fn launch_error(error: io::Error) -> &'static str {
+    match error.kind() {
+        io::ErrorKind::NotFound => "Sway executable missing. Verify the system installation.",
+        io::ErrorKind::PermissionDenied => {
+            "Permission denied launching Sway. Check executable access."
+        }
+        _ => "Cannot launch Sway. Check the system installation and session permissions.",
+    }
+}
+
+fn start(out: &mut impl Write, err: &mut impl Write) -> Result<(), String> {
+    if !cfg!(target_arch = "x86_64") {
+        return Err("Unsupported platform. Use x86_64 Ubuntu Server 24.04 LTS.".into());
+    }
+    let signals = linux::Signals::install()?;
+    let ready = readiness::for_start();
+    signals.check()?;
+    let local = ready?;
     let supplied = env::var_os("XDG_RUNTIME_DIR");
     let path = runtime::standard_path(local.uid, supplied.as_deref().map(Path::new))?;
-    let _reservation = runtime::reserve(&path, local.uid)?;
-    let executable = Path::new(SWAY)
-        .symlink_metadata()
-        .map_err(|_| "Cannot inspect the Sway executable.")?;
+    let executable = Path::new(SWAY).symlink_metadata().map_err(launch_error)?;
     if !executable.is_file() || executable.uid() != 0 || executable.mode() & 0o6022 != 0 {
-        return Err("Sway must be a trusted, unprivileged system executable.");
+        return Err("Sway must be a trusted, unprivileged system executable.".into());
     }
-    runtime::with_config(&path, &mut io::stderr(), |config, socket| {
-        let mut command = sway(&local, &path, config, socket);
-        supervise(&mut command, socket, local.uid, STARTUP, out)
-    })?;
-    writeln!(out, "Desktop session ended.").map_err(|_| OUTPUT_ERROR)
+    let storage = runtime::Storage::create(&path, local.uid)?;
+    let mut session = Session::new(storage, &signals);
+    let result = session.supervise(local.uid, STARTUP, out, |config, socket| {
+        sway(&local, &path, config, socket)
+    });
+    session.finish(result, err)?;
+    writeln!(out, "Desktop session ended.").map_err(|_| OUTPUT_ERROR.into())
 }
 
 fn sway(local: &LocalSession, runtime: &Path, config: &Path, socket: &Path) -> Command {
@@ -64,32 +80,94 @@ fn sway(local: &LocalSession, runtime: &Path, config: &Path, socket: &Path) -> C
     command
 }
 
-fn supervise(
-    command: &mut Command,
-    socket: &Path,
-    uid: u32,
-    timeout: Duration,
-    out: &mut impl Write,
-) -> Result<(), &'static str> {
-    writeln!(out, "Starting desktop session...").map_err(|_| OUTPUT_ERROR)?;
-    let deadline = Instant::now() + timeout;
-    let mut child = command.spawn().map_err(|_| "Cannot launch Sway.")?;
-    let result = ipc::wait(&mut child, socket, uid, deadline).and_then(|()| {
-        writeln!(out, "Desktop session ready.").map_err(|_| OUTPUT_ERROR)?;
-        // No polling, worker or further IPC while the desktop is active.
-        let status = child.wait().map_err(|_| "Cannot wait for Sway to exit.")?;
-        if !status.success() {
-            return Err("Sway exited abnormally.");
+struct Session<'a> {
+    storage: Option<runtime::Storage>,
+    child: Option<Child>,
+    signals: &'a linux::Signals,
+}
+
+impl<'a> Session<'a> {
+    fn new(storage: runtime::Storage, signals: &'a linux::Signals) -> Self {
+        Self {
+            storage: Some(storage),
+            child: None,
+            signals,
         }
-        Ok(())
-    });
-    if result.is_err() && !stop(&mut child) {
-        let _ = writeln!(
-            io::stderr(),
-            "Cleanup incomplete. Cannot confirm Sway has exited."
-        );
     }
-    result
+
+    fn supervise(
+        &mut self,
+        uid: u32,
+        timeout: Duration,
+        out: &mut impl Write,
+        command: impl FnOnce(&Path, &Path) -> Command,
+    ) -> Result<(), String> {
+        self.signals.check()?;
+        writeln!(out, "Starting desktop session...").map_err(|_| OUTPUT_ERROR)?;
+        let (config, socket) = self
+            .storage
+            .as_mut()
+            .ok_or("Session storage already released.")?
+            .prepare()?;
+        let mut command = command(&config, &socket);
+        self.signals.check()?;
+        let deadline = Instant::now() + timeout;
+        let child = self
+            .child
+            .insert(self.signals.spawn(&mut command).map_err(launch_error)?);
+        if let Err(cause) = ipc::wait(child, &socket, uid, deadline, self.signals) {
+            // Include only kernel status, never raw compositor diagnostics.
+            return match child.try_wait() {
+                Ok(Some(status)) => Err(format!("{cause} Sway {status}.")),
+                _ => Err(cause.into()),
+            };
+        }
+        writeln!(out, "Desktop session ready.").map_err(|_| OUTPUT_ERROR)?;
+        loop {
+            // SIGCHLD is blocked, so an exit between try_wait and sigwaitinfo
+            // stays pending. Stops and continuations also warrant a recheck.
+            if let Some(status) = child
+                .try_wait()
+                .map_err(|_| "Cannot wait for Sway to exit.")?
+            {
+                if status.success() {
+                    return Ok(());
+                }
+                return Err(format!("Sway exited abnormally ({status})."));
+            }
+            self.signals.wait()?;
+        }
+    }
+
+    // Every startup and active-session outcome comes here. Only retire a
+    // resource once. Keep the lock and files if reaping cannot be confirmed.
+    fn finish(&mut self, result: Result<(), String>, err: &mut impl Write) -> Result<(), String> {
+        let stopped = self.child.as_mut().map_or(Ok(()), stop);
+        let cleanup = if stopped.is_ok()
+            || matches!(self.child.as_mut().map(Child::try_wait), Some(Ok(Some(_))))
+        {
+            self.child = None;
+            self.storage
+                .take()
+                .map_or(Ok(()), |mut storage| storage.cleanup())
+        } else {
+            Err(
+                "Cleanup incomplete. Inspect Sway and its private session directory before retrying.",
+            )
+        };
+        let mut outcome = result;
+        for failure in [stopped, cleanup, self.signals.check()]
+            .into_iter()
+            .filter_map(Result::err)
+        {
+            if outcome.is_err() {
+                let _ = writeln!(err, "{failure}");
+            } else {
+                outcome = Err(failure.into());
+            }
+        }
+        outcome
+    }
 }
 
 fn pause(deadline: Instant) {
@@ -98,24 +176,33 @@ fn pause(deadline: Instant) {
     );
 }
 
-fn reaped(child: &mut Child) -> bool {
+fn reaped(child: &mut Child) -> io::Result<bool> {
     let deadline = Instant::now() + Duration::from_secs(1);
     loop {
-        match child.try_wait() {
-            Ok(Some(_)) => return true,
-            Ok(None) if Instant::now() < deadline => pause(deadline),
-            _ => return false,
+        if child.try_wait()?.is_some() {
+            return Ok(true);
         }
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        pause(deadline);
     }
 }
 
-fn stop(child: &mut Child) -> bool {
-    if linux::terminate(child).is_ok() && reaped(child) {
-        return true;
+fn stop(child: &mut Child) -> Result<(), &'static str> {
+    const FAILED: &str = "Cannot confirm Sway shutdown.";
+    linux::terminate(child).map_err(|_| FAILED)?;
+    if reaped(child).map_err(|_| FAILED)? {
+        return Ok(());
     }
-    // Never signal a PID if we have lost the ability to establish ownership.
-    if matches!(child.try_wait(), Ok(None)) {
-        let _ = child.kill();
+    // A successful try_wait(None) establishes a live, unreaped direct child.
+    // Never signal on a wait error or a cached exit status.
+    if child.try_wait().map_err(|_| FAILED)?.is_some() {
+        return Err("Graceful Sway shutdown timed out. Sway exited before escalation.");
     }
-    reaped(child)
+    child.kill().map_err(|_| FAILED)?;
+    if !reaped(child).map_err(|_| FAILED)? {
+        return Err("Sway shutdown timed out after forced termination.");
+    }
+    Err("Graceful Sway shutdown timed out. The owned child exited after escalation.")
 }

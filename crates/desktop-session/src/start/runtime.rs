@@ -1,5 +1,5 @@
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
-use std::io::Write;
+use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -55,55 +55,111 @@ fn unchanged(path: &Path, original: &File) -> bool {
     (now.dev(), now.ino()) == (created.dev(), created.ino())
 }
 
-pub(super) fn with_config(
-    runtime: &Path,
-    err: &mut impl Write,
-    run: impl FnOnce(&Path, &Path) -> Result<(), &'static str>,
-) -> Result<(), &'static str> {
-    // A fresh directory also gives Sway an unused IPC name. Leave any older
-    // directory (including one from a previous use of this PID) untouched.
-    let dir = runtime.join(format!("desktop-session-{}", std::process::id()));
-    DirBuilder::new()
-        .mode(0o700)
-        .create(&dir)
-        .map_err(|_| "Cannot create private desktop session storage.")?;
-    let directory = open_directory(&dir)
-        .inspect_err(|_| {
-            if fs::remove_dir(&dir).is_err() {
-                let _ = writeln!(
-                    err,
-                    "Cleanup incomplete. Check private desktop session storage."
-                );
-            }
+fn already_removed(path: &Path, original: &File) -> bool {
+    // A missing name alone could also mean someone moved our file.
+    matches!(path.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound)
+        && original.metadata().is_ok_and(|meta| meta.nlink() == 0)
+}
+
+// Pin both parent directories. In particular, a renamed path or replacement
+// symlink must never redirect a cleanup operation into a different directory.
+fn pinned(directory: &File) -> PathBuf {
+    use std::os::fd::AsRawFd;
+    PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()))
+}
+
+pub(super) struct Storage {
+    reservation: Reservation,
+    dir: PathBuf,
+    directory: File,
+    config: Option<File>,
+}
+
+impl Storage {
+    pub(super) fn create(runtime: &Path, uid: u32) -> Result<Self, &'static str> {
+        let reservation = reserve(runtime, uid)?;
+        // PID reuse after a crash must not select an old directory. Exclusive
+        // creation is authoritative, even in the event of a name collision.
+        let mut nonce = [0; 8];
+        File::open("/dev/urandom")
+            .and_then(|mut random| random.read_exact(&mut nonce))
+            .map_err(|_| "Cannot generate a private session name.")?;
+        let name = format!(
+            "desktop-session-{}-{:016x}",
+            std::process::id(),
+            u64::from_ne_bytes(nonce)
+        );
+        let path = pinned(&reservation.0).join(&name);
+        DirBuilder::new()
+            .mode(0o700)
+            .create(&path)
+            .map_err(|_| "Cannot create private desktop session storage.")?;
+        // Without an open descriptor we cannot prove which directory remains.
+        let directory = open_directory(&path).map_err(
+            |_| "Cannot open session storage. Cleanup incomplete. Inspect the private directory.",
+        )?;
+        Ok(Self {
+            reservation,
+            dir: runtime.join(name),
+            directory,
+            config: None,
         })
-        .map_err(|_| "Cannot open private desktop session storage.")?;
-    let config = dir.join("config");
-    let socket = dir.join("ipc");
-    let mut file = None;
-    let result = (|| {
+    }
+
+    fn intact(&self) -> bool {
+        unchanged(self.dir.parent().unwrap(), &self.reservation.0)
+            && unchanged(&self.dir, &self.directory)
+    }
+
+    pub(super) fn prepare(&mut self) -> Result<(PathBuf, PathBuf), &'static str> {
+        let config = self.dir.join("config");
+        let socket = self.dir.join("ipc");
         let created = OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
-            .open(&config)
+            .open(pinned(&self.directory).join("config"))
             .map_err(|_| "Cannot create the Sway configuration.")?;
-        file.insert(created)
-            .write_all(CONFIG)
+        let file = self.config.insert(created);
+        file.write_all(CONFIG)
             .map_err(|_| "Cannot write the Sway configuration.")?;
-        run(&config, &socket)
-    })();
-
-    // Never recursively remove a directory or unlink a compositor socket.
-    if !unchanged(&dir, &directory)
-        || file
-            .is_some_and(|owned| !unchanged(&config, &owned) || fs::remove_file(&config).is_err())
-        || fs::remove_dir(&dir).is_err()
-    {
-        let message = "Cleanup incomplete. Check private desktop session storage.";
-        if result.is_ok() {
-            return Err(message);
+        if !unchanged(&config, file)
+            || !self.intact()
+            || !matches!(socket.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound)
+        {
+            return Err("Cannot verify private session storage before launch.");
         }
-        let _ = writeln!(err, "{message}");
+        Ok((config, socket))
     }
-    result
+
+    pub(super) fn cleanup(&mut self) -> Result<(), &'static str> {
+        const CHANGED: &str =
+            "Cleanup incomplete. Cannot verify the original runtime or session directory.";
+        if !unchanged(self.dir.parent().unwrap(), &self.reservation.0) {
+            return Err(CHANGED);
+        }
+        let dir = pinned(&self.reservation.0).join(self.dir.file_name().unwrap());
+        let removed = already_removed(&dir, &self.directory);
+        if !removed && !unchanged(&dir, &self.directory) {
+            return Err(CHANGED);
+        }
+        if let Some(file) = &self.config {
+            let config = pinned(&self.directory).join("config");
+            if !already_removed(&config, file)
+                && (!unchanged(&config, file) || fs::remove_file(config).is_err())
+            {
+                return Err("Cleanup incomplete. Inspect the private Sway configuration.");
+            }
+            self.config = None;
+        }
+        if removed {
+            return Ok(());
+        }
+        // Leave IPC, Wayland and unknown entries alone, even after a crash.
+        if !unchanged(&dir, &self.directory) {
+            return Err(CHANGED);
+        }
+        fs::remove_dir(dir)
+            .map_err(|_| "Cleanup incomplete. Inspect the private session directory for leftover IPC or other files.")
+    }
 }

@@ -1,13 +1,23 @@
-//! Small Linux ABI boundary. Stable Rust lacks nonblocking Unix connect,
-//! SO_PEERCRED and graceful child signalling.
+//! Linux ABI boundary for Unix IPC, synchronous signals and child lifetime.
 #![allow(unsafe_code)]
 
-use std::io;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::Child;
+use std::process::{Child, Command};
+use std::{io, ptr};
+
+const SIGHUP: i32 = 1;
+const SIGINT: i32 = 2;
+const SIGTERM: i32 = 15;
+const SIGCHLD: i32 = 17;
+const TRACKED: [i32; 4] = [SIGHUP, SIGINT, SIGTERM, SIGCHLD];
+
+// Linux x86_64 libc sigset_t (glibc and musl). Use libc to populate it.
+#[repr(C)]
+pub(super) struct Signals([u64; 16]);
 
 #[repr(C)]
 struct Address {
@@ -28,6 +38,103 @@ unsafe extern "C" {
     fn connect(fd: i32, addr: *const Address, len: u32) -> i32;
     fn getsockopt(fd: i32, level: i32, name: i32, value: *mut Credentials, len: *mut u32) -> i32;
     fn kill(pid: i32, signal: i32) -> i32;
+    fn sigemptyset(set: *mut Signals) -> i32;
+    fn sigaddset(set: *mut Signals, signal: i32) -> i32;
+    fn pthread_sigmask(how: i32, set: *const Signals, old: *mut Signals) -> i32;
+    fn signal(number: i32, disposition: usize) -> usize;
+    fn sigwaitinfo(set: *const Signals, info: *mut std::ffi::c_void) -> i32;
+    fn sigtimedwait(
+        set: *const Signals,
+        info: *mut std::ffi::c_void,
+        timeout: *const [i64; 2],
+    ) -> i32;
+    fn prctl(option: i32, ...) -> i32;
+    fn getppid() -> i32;
+}
+
+impl Signals {
+    fn block() -> io::Result<Self> {
+        const SIG_BLOCK: i32 = 0;
+        let mut set = Self([0; 16]);
+        // SAFETY: writable, aligned sigset_t and valid signal numbers.
+        unsafe {
+            sigemptyset(&mut set);
+            for number in TRACKED {
+                sigaddset(&mut set, number);
+            }
+            let error = pthread_sigmask(SIG_BLOCK, &set, ptr::null_mut());
+            if error != 0 {
+                return Err(io::Error::from_raw_os_error(error));
+            }
+        }
+        Ok(set)
+    }
+
+    // Only for the single-purpose start process. Keep signals blocked through
+    // cleanup and process exit. The invoking shell's state is independent.
+    pub(super) fn install() -> Result<Self, &'static str> {
+        const ERROR: &str = "Cannot prepare desktop session signals.";
+        let set = Self::block().map_err(|_| ERROR)?;
+        for number in TRACKED {
+            // SAFETY: SIG_DFL (0) replaces inherited ignores, including
+            // SIGCHLD auto-reaping. No asynchronous handler is installed.
+            if unsafe { signal(number, 0) } == usize::MAX {
+                return Err(ERROR);
+            }
+        }
+        Ok(set)
+    }
+
+    pub(super) fn check(&self) -> Result<(), &'static str> {
+        // SAFETY: valid blocked set, optional info omitted, zero timespec.
+        let number = unsafe { sigtimedwait(self, ptr::null_mut(), &[0, 0]) };
+        if number == -1 && io::Error::last_os_error().kind() == io::ErrorKind::WouldBlock {
+            return Ok(());
+        }
+        Self::event(number)
+    }
+
+    pub(super) fn wait(&self) -> Result<(), &'static str> {
+        // SAFETY: the set stays blocked and live. No siginfo is requested.
+        Self::event(unsafe { sigwaitinfo(self, ptr::null_mut()) })
+    }
+
+    fn event(number: i32) -> Result<(), &'static str> {
+        match number {
+            SIGCHLD => Ok(()), // Always confirm with Child::try_wait.
+            SIGINT => Err("Desktop session interrupted by SIGINT."),
+            SIGTERM => Err("Desktop session interrupted by SIGTERM."),
+            SIGHUP => Err("Desktop session interrupted by SIGHUP."),
+            _ => Err("Cannot wait for desktop session signals."),
+        }
+    }
+
+    pub(super) fn spawn(&self, command: &mut Command) -> io::Result<Child> {
+        const PR_SET_PDEATHSIG: i32 = 1;
+        const SIG_UNBLOCK: i32 = 1;
+        let parent = std::process::id() as i32;
+        let set = Self(self.0);
+        // SAFETY: after fork use only the Linux prctl syscall wrapper,
+        // getppid, pthread_sigmask and raw errno construction. No allocation,
+        // locks or Rust runtime cleanup. The captured set is owned and valid.
+        unsafe {
+            command.pre_exec(move || {
+                if prctl(PR_SET_PDEATHSIG, SIGTERM as u64, 0u64, 0u64, 0u64) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                // If reparented before arming, no death signal was queued.
+                if getppid() != parent {
+                    return Err(io::Error::from_raw_os_error(3)); // ESRCH
+                }
+                let error = pthread_sigmask(SIG_UNBLOCK, &set, ptr::null_mut());
+                if error != 0 {
+                    return Err(io::Error::from_raw_os_error(error));
+                }
+                Ok(())
+            });
+        }
+        command.spawn()
+    }
 }
 
 pub(super) fn connect_child(path: &Path, pid: u32, uid: u32) -> io::Result<UnixStream> {
@@ -87,14 +194,56 @@ pub(super) fn connect_child(path: &Path, pid: u32, uid: u32) -> io::Result<UnixS
 }
 
 pub(super) fn terminate(child: &mut Child) -> io::Result<()> {
-    const SIGTERM: i32 = 15;
+    send(child, SIGTERM)
+}
+
+fn send(child: &mut Child, number: i32) -> io::Result<()> {
     if child.try_wait()?.is_none() {
         let pid = child.id() as i32;
         // SAFETY: positive PID only. This supervisor is the sole reaper and
         // the child remains unreaped, so the kernel cannot reuse its PID.
-        if pid <= 0 || unsafe { kill(pid, SIGTERM) } != 0 {
+        if pid <= 0 || unsafe { kill(pid, number) } != 0 {
             return Err(io::Error::last_os_error());
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub(super) mod test {
+    use super::*;
+
+    pub(crate) fn supervisor(command: &mut Command) -> Child {
+        // SAFETY: block before exec so every test harness thread inherits
+        // the mask. Simulate a caller ignoring SIGTERM and SIGCHLD. Only
+        // async-signal-safe mask/disposition changes in the forked child.
+        unsafe {
+            command.pre_exec(|| {
+                Signals::block()?;
+                signal(SIGTERM, 1);
+                signal(SIGCHLD, 1);
+                Ok(())
+            });
+        }
+        command.spawn().unwrap()
+    }
+
+    pub(crate) fn interrupt(child: &mut Child, name: &str) {
+        let number = match name {
+            "int" => SIGINT,
+            "hup" => SIGHUP,
+            _ => SIGTERM,
+        };
+        send(child, number).unwrap();
+    }
+
+    pub(crate) fn ignore_term() {
+        // SAFETY: SIG_IGN in the isolated test compositor only.
+        unsafe { signal(SIGTERM, 1) };
+    }
+
+    pub(crate) fn signal_self() {
+        // SAFETY: only the calling test subprocess, never a process group.
+        assert_eq!(unsafe { kill(std::process::id() as i32, SIGTERM) }, 0);
+    }
 }

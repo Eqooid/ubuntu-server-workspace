@@ -27,9 +27,19 @@ Unit tests exercise simulated terminal, session, device and permission states. I
 2. The controller requires `XDG_RUNTIME_DIR` to match `/run/user/<uid>` and takes an exclusive nonblocking `File::try_lock` on that directory. The kernel arbitrates simultaneous starts. There is no PID file or lock file to reclaim. The supervisor holds the descriptor through cleanup and explicitly unlocks it before closing.
 3. A fresh mode-0700 subdirectory contains a mode-0600 copy of the embedded experiment configuration. The controller launches only `/usr/bin/sway -c <absolute-config-path>`. Sway chooses its renderer and manages the display, input and Wayland sockets. XWayland, swaybg and swaynag stay disabled.
 4. Within ten seconds of launch the controller must connect to the new private IPC path, verify the kernel peer PID and UID against the unreaped child and account, and receive a valid [GET_BINDING_MODES reply](https://manpages.ubuntu.com/manpages/noble/man7/sway-ipc.7.html) containing only the default mode. It checks child status again before announcing readiness. This proves IPC responsiveness. Display output, keyboard delivery and renderer selection need physical verification.
-5. The controller blocks in `Child::wait` until Sway exits. An early exit or unsuccessful status fails the command. Startup failure requests SIGTERM for the owned child, allows one second for reaping and, if still running, uses `Child::kill` with another second to reap. Cleanup failures have separate diagnostics. Normal success follows reaping, configuration cleanup and return to the original shell.
+5. The supervisor remains in the shell's foreground job. It never reads keyboard input, changes terminal settings or signals a process group. Sway handles the exit bindings and the display transition. T08 extends the wait and cleanup below.
 
-The lock coordinates cooperating launchers on the same runtime filesystem. Supervisor death releases it even if Sway survives. A surviving session may be detected by the console checks, but those checks cannot guarantee exclusion after a crash. Verify the existing session and use its exit bindings before retrying. Unexpected termination may leave private files or compositor sockets. No automatic recovery or stale-file deletion is claimed.
+## T08 shutdown and recovery
+
+Only `start` blocks SIGINT, SIGTERM, SIGHUP and SIGCHLD. A hangup can mean the controlling terminal disappeared. The single foreground supervisor checks pending signals after the bounded preflight and during startup. IPC reads use intervals of at most 50 ms within the original ten-second deadline. During active operation [sigwaitinfo](https://man7.org/linux/man-pages/man2/sigwaitinfo.2.html) sleeps until a signal arrives. SIGCHLD prompts a child status check. There is no worker, asynchronous handler or idle timer.
+
+The controller records the open storage and direct child as each becomes available. All outcomes use the same cleanup. A reaped child needs no signal. Otherwise the supervisor requests SIGTERM, waits up to one second and checks ownership again before using SIGKILL on a still-unreaped child. It allows another second to reap. These waits check status at intervals of at most 25 ms. Further interrupts stay blocked through cleanup and cannot shorten or restart the deadlines. Reaping failure leaves the files for inspection. The reservation spans cleanup and closes on return. Cleanup errors are reported independently of the initiating failure.
+
+Only a successful exit after readiness and completed cleanup returns 0. An early exit, crash, startup failure, supervisor interruption, shutdown timeout or incomplete cleanup returns 1. Invalid arguments return 2. A zero exit from Sway alone cannot identify which action requested it.
+
+Before exec the child requests [parent-death SIGTERM](https://man7.org/linux/man-pages/man2/PR_SET_PDEATHSIG.2const.html) and checks the original parent PID after arming. A changed parent aborts launch. The creating thread lives for the whole session. Ordinary exec preserves the request. Privileged exec, file capabilities or credential changes can clear it. This is best effort. A blocked or unresponsive compositor can outlive the supervisor and no escalation remains after supervisor death.
+
+SIGKILL, power loss and kernel failure cannot run normal cleanup. The lock coordinates cooperating launchers on the same runtime inode. The descriptor closes on exec in Sway, so supervisor death releases the lock independently of Sway's exit. Console checks can miss a surviving compositor. Follow the [manual recovery procedure](../README.md#shutdown-and-recovery) before retrying. The launcher never scavenges old configurations or sockets.
 
 ## Development tooling
 
@@ -37,7 +47,7 @@ The lock coordinates cooperating launchers on the same runtime filesystem. Super
 
 ## Approved direction for later tasks
 
-Shutdown and recovery qualification remains for T08. Future clients must start only after compositor readiness and remain within the controller's ownership boundary.
+Native shutdown and recovery qualification remains pending. Future clients must start only after compositor readiness and remain within the controller's ownership boundary.
 
 An existing Wayland compositor will handle input, focus and windows. The terminal and native Rust session information window will be clients. Keep graphics and rendering dependencies isolated from informational operations. Sway and Foot are evaluation candidates. Selection and supervision details require evidence.
 
