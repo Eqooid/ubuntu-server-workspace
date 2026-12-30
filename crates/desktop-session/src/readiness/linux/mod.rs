@@ -9,8 +9,19 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-const SWAY: &str = "/usr/bin/sway";
+pub(crate) const SWAY: &str = "/usr/bin/sway";
 const LIMIT: u64 = 64 * 1024;
+
+pub(crate) struct LocalSession {
+    pub uid: u32,
+    pub seat: String,
+}
+
+pub(super) fn ssh_present() -> bool {
+    ["SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"]
+        .iter()
+        .any(|key| env::var_os(key).is_some_and(|v| !v.is_empty()))
+}
 
 fn read(source: impl Read) -> io::Result<String> {
     let mut text = String::new();
@@ -134,15 +145,18 @@ fn user(uid: Option<(u32, u32)>) -> Finding {
     }
 }
 
-pub(super) fn inspect() -> Vec<Finding> {
+pub(super) fn inspect(require_keyboard: bool) -> (Vec<Finding>, Option<LocalSession>) {
     let uid = session::identity(contents("/proc/self/status").as_deref());
     let mut checks = vec![platform(contents("/etc/os-release").as_deref()), user(uid)];
     let effective = uid.map(|(_, id)| id);
     let seat = session::inspect(effective, &mut checks);
     checks.push(runtime(effective));
-    devices::inspect(seat.as_deref(), &mut checks);
+    devices::inspect(seat.as_deref(), &mut checks, require_keyboard);
     checks.push(compositor(access(&["-f", SWAY, "-a", "-x", SWAY])));
-    checks
+    let local = effective
+        .zip(seat)
+        .map(|(uid, seat)| LocalSession { uid, seat });
+    (checks, local)
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@
 
 [Eqooid/ubuntu-server-workspace](https://github.com/Eqooid/ubuntu-server-workspace) develops a lightweight desktop for x86_64 Ubuntu Server 24.04 LTS. The server boots to a shell and independent workloads continue without a desktop.
 
-**T06 · 0.1.0-dev** provides help, version information and read-only session readiness diagnostics. It cannot start a graphical session. This is a development build with no production or hardware certification. Licensing remains undecided.
+**T07 · 0.1.0-dev** adds manual foreground startup of an empty Sway session. Native verification of the Rust launcher is pending. This development build has no production or hardware certification. Licensing remains undecided.
 
 The planned v0.1.0 release adds manual startup from a local console, an existing Wayland compositor, terminal access, one native Rust window and clean return to the shell.
 
@@ -26,8 +26,8 @@ Run `desktop-session check` in the foreground as an ordinary user on the active 
 
 | Exit | Meaning |
 |---|---|
-| 0 | Help, version or all required checks succeeded. Output goes to stdout. |
-| 1 | A required check failed or could not be verified, the platform is unsupported, or output failed. Diagnostics go to stderr. |
+| 0 | Help, version, successful check or orderly desktop exit. Status goes to stdout. |
+| 1 | Unsupported platform, failed or uncertain prerequisite, duplicate session, startup, output or cleanup failure, or abnormal exit. Diagnostics go to stderr. |
 | 2 | Unknown or extra argument. A usage diagnostic goes to stderr. |
 
 The report stays on one stream. `[PASS]` and `[WARN]` allow success. `[FAIL]` and `[UNKNOWN]` block readiness. Follow the indicated next step and rerun the check. No installation, repair or graphical startup occurs.
@@ -37,6 +37,14 @@ The check requires x86_64 Ubuntu 24.04, matching non-root IDs, an active local l
 The active seat also needs at least one keyboard, mouse, touchpad, touchscreen or trackball identified by udev. Generic key events, power and sleep buttons, and lid switches alone are insufficient. If only pointer or touch input is confirmed, the check warns because the experimental exit shortcuts need a keyboard. Logind can mediate access without direct input permissions.
 
 A pass is a snapshot. Renderer, modesetting, input operation and compositor startup remain unverified. See [inspection details](docs/ARCHITECTURE.md) and [native verification](docs/DEVELOPMENT.md#native-verification).
+
+## Manual desktop startup
+
+From an active local text VT on a prepared Ubuntu Server host, run `desktop-session start` as an ordinary user. The command performs its own checks. It also requires the login's private `/run/user/<uid>` runtime directory and a detected keyboard. SSH indicators block startup. Keep the command in the foreground.
+
+Expect an empty display with no terminal, bar or wallpaper. Use **Super+Shift+E** or **Ctrl+Alt+Shift+Q** to exit directly and return to the invoking shell. The launcher verifies a response from its own Sway process and waits for it to exit. A second start cannot take over the reservation.
+
+The minimal [configuration](experiments/sway/config) is embedded in the executable. Startup leaves user and system configuration alone. See [session ownership and limitations](docs/ARCHITECTURE.md#t07-foreground-session) before testing. Crash and interruption recovery remain unqualified.
 
 ## Environment audit
 

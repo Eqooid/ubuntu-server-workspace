@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-Use an ordinary account on x86_64 Ubuntu Server 24.04 LTS. For a native GNU build, provide a C linker driver such as GCC and the C development libraries (typically Ubuntu's build-essential package). Use stable Rust supporting edition 2024 with Cargo, rustfmt and Clippy. The minimal rustup profile in `rust-toolchain.toml` selects these tools locally. A minimum compiler version has yet to be qualified.
+Use an ordinary account on x86_64 Ubuntu Server 24.04 LTS. For a native GNU build, provide a C linker driver such as GCC and the C development libraries (typically Ubuntu's build-essential package). Use current stable Rust with edition 2024 and `File::try_lock` support, Cargo, rustfmt and Clippy. The minimal rustup profile in `rust-toolchain.toml` selects these tools locally. A minimum compiler version has yet to be qualified.
 
 Check availability before building. Provision missing tools separately with permission. Rustup may need network access to fetch missing toolchain components.
 
@@ -86,6 +86,16 @@ Use a separately authorized native Ubuntu Server 24.04 x86_64 checkout. Keep an 
 
 Do not launch graphics for this procedure. Actual renderer, KMS, input and compositor startup require separate verification.
 
+### T07 manual startup after GitHub review and separate authorization
+
+Automated Linux tests use private directories, ordinary child processes and a test executable that answers Sway IPC requests. They require no graphical hardware. The unsupported-platform CLI branch needs a non-Linux test run.
+
+1. On the authorized Ubuntu host, rerun the workspace checks and the T06 procedure. Confirm a working keyboard, an alternate VT and an independent SSH recovery channel. Record the shell PID, active VT, current runtime entries and independent workloads privately.
+2. From SSH, verify `desktop-session start` returns 1 without launching Sway. From the active local VT, use the absolute release executable path outside the checkout. Verify `start extra` returns 2 and `start` with an unset runtime directory returns 1.
+3. Run `desktop-session start` in the foreground on the local VT. Expect an empty graphical output. From the recovery channel inspect the supervisor, its single Sway child and the private IPC path. Verify readiness output after returning to the shell if it was hidden by the VT transition. A second authorized start from another local VT must fail and leave the first session usable. An SSH rejection alone cannot establish lock behavior.
+4. Use Super+Shift+E. Immediately check `echo "$?"` for 0, confirm the original shell and VT, then check for surviving owned processes, config, IPC and Wayland files immediately and after 60 seconds. Confirm SSH and independent workloads remain available. Repeat with Ctrl+Alt+Shift+Q and verify a new reservation succeeds.
+5. If a session fails, preserve the diagnostics privately and inspect ownership before retrying. Never delete unknown sockets or kill processes by name. Leave fault injection, interruption and crash qualification to T08.
+
 ### Outstanding qualification
 
 Check the [T05 decision and NV01 obligations](SWAY_EXPERIMENT.md) before relying on graphical behavior. Run the relevant native checks under separate authorization when a task depends on unresolved hardware behavior. All NV01 items are required before final release qualification. T11 and the existing release gates still apply.
@@ -94,4 +104,4 @@ Check the [T05 decision and NV01 obligations](SWAY_EXPERIMENT.md) before relying
 
 Write clear English and idiomatic safe Rust. Keep parsing separate from I/O, return expected errors explicitly and avoid panics on external input. Use native arguments, escape diagnostics and keep changes focused.
 
-T06 uses only the Rust standard library, including for tests. See [security boundaries](SECURITY.md) for the Ubuntu utilities used by diagnostics. Keep Cargo.lock under version control and let Cargo generate it. Later dependencies need separate approval and the review in specification §8. Explain alternatives, source, maintenance, license, security, default features, transitive cost, binary size, runtime impact and removal. Review lockfile changes alongside the manifest.
+T07 uses the Rust standard library and a small Linux ABI wrapper. See [security boundaries](SECURITY.md) for that wrapper and the Ubuntu utilities used by diagnostics. Keep Cargo.lock under version control and let Cargo generate it. Later dependencies need separate approval and the review in specification §8. Explain alternatives, source, maintenance, license, security, default features, transitive cost, binary size, runtime impact and removal. Review lockfile changes alongside the manifest.

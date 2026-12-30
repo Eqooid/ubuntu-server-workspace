@@ -29,7 +29,12 @@ fn nodes(directory: &str, prefixes: &[&str]) -> io::Result<Vec<String>> {
     Ok(paths)
 }
 
-fn on_seat<'a>(info: &'a str, seat: &str, input: &[String]) -> (Vec<&'a str>, Finding) {
+fn on_seat<'a>(
+    info: &'a str,
+    seat: &str,
+    input: &[String],
+    require_keyboard: bool,
+) -> (Vec<&'a str>, Finding) {
     let mut cards = Vec::new();
     let mut pending: Vec<_> = input.iter().map(String::as_str).collect();
     let mut keyboard = false;
@@ -85,6 +90,8 @@ fn on_seat<'a>(info: &'a str, seat: &str, input: &[String]) -> (Vec<&'a str>, Fi
     }
     let result = if keyboard {
         Pass("Keyboard detected on the active seat. Logind can mediate access.")
+    } else if pointer && require_keyboard {
+        Fail("Connect a keyboard to use the desktop exit shortcuts.")
     } else if pointer {
         Warn("Interactive input detected. Verify a keyboard is available for exit shortcuts.")
     } else if !pending.is_empty() {
@@ -129,7 +136,7 @@ fn display_status(statuses: impl IntoIterator<Item = Option<String>>) -> Finding
     }
 }
 
-pub(super) fn inspect(seat: Option<&str>, checks: &mut Vec<Finding>) {
+pub(super) fn inspect(seat: Option<&str>, checks: &mut Vec<Finding>, require_keyboard: bool) {
     let (Ok(graphics), Ok(input)) = (
         nodes("/dev/dri", &["card", "renderD"]),
         nodes("/dev/input", &["event"]),
@@ -144,6 +151,7 @@ pub(super) fn inspect(seat: Option<&str>, checks: &mut Vec<Finding>) {
         &input,
         seat,
         checks,
+        require_keyboard,
         |args| properties("/usr/bin/udevadm", args),
         displays,
     );
@@ -154,6 +162,7 @@ fn evaluate(
     input: &[String],
     seat: Option<&str>,
     checks: &mut Vec<Finding>,
+    require_keyboard: bool,
     udev: impl FnOnce(&[&str]) -> Option<String>,
     display: impl FnOnce(&[&str]) -> Finding,
 ) {
@@ -188,7 +197,7 @@ fn evaluate(
         ));
         return;
     };
-    let (cards, input_status) = on_seat(&info, seat, input);
+    let (cards, input_status) = on_seat(&info, seat, input, require_keyboard);
     if cards.is_empty() {
         checks.push(Fail(
             "No seat-managed DRM primary. Check graphics and seat assignment.",
@@ -225,6 +234,7 @@ mod tests {
             &["/dev/input/event13".into()],
             seat,
             &mut checks,
+            false,
             |_| info.map(str::to_owned),
             |cards| {
                 assert_eq!(cards, ["card1"]);
@@ -236,7 +246,7 @@ mod tests {
 
     fn input_status(properties: &str) -> Finding {
         let info = format!("DEVPATH=/input/event2\nDEVNAME=/dev/input/event2\n{properties}");
-        on_seat(&info, "seat0", &["/dev/input/event2".into()]).1
+        on_seat(&info, "seat0", &["/dev/input/event2".into()], false).1
     }
 
     #[test]
@@ -247,6 +257,18 @@ mod tests {
             assert!(
                 matches!(status, Warn(message) if message.contains("keyboard")),
                 "{capability}"
+            );
+        }
+    }
+
+    #[test]
+    fn pointer_only_cannot_start_a_keyboard_controlled_session() {
+        let paths = ["/dev/input/event13".into()];
+        assert!(matches!(on_seat(INFO, "seat0", &paths, true).1, Pass(_)));
+        for capability in ["MOUSE", "TOUCHPAD", "TOUCHSCREEN", "TRACKBALL"] {
+            let info = INFO.replace("KEYBOARD", capability);
+            assert!(
+                matches!(on_seat(&info, "seat0", &paths, true).1, Fail(message) if message.contains("keyboard"))
             );
         }
     }
@@ -271,12 +293,18 @@ mod tests {
             "DEVPATH=/input/event2\nDEVNAME=/dev/input/event2\nID_INPUT=1\nID_INPUT_KEY=1\n";
         let keyboard = "DEVPATH=/input/event3\nDEVNAME=/dev/input/event3\nID_INPUT_KEYBOARD=1\n";
         let mixed = format!("{keyboard}{button}");
-        assert!(matches!(on_seat(&mixed, "seat0", &paths).1, Pass(_)));
+        assert!(matches!(on_seat(&mixed, "seat0", &paths, false).1, Pass(_)));
         let separate = format!("{button}{keyboard}ID_SEAT=seat-lab\n");
-        assert!(matches!(on_seat(&separate, "seat0", &paths).1, Fail(_)));
-        assert!(matches!(on_seat(&separate, "seat-lab", &paths).1, Pass(_)));
+        assert!(matches!(
+            on_seat(&separate, "seat0", &paths, false).1,
+            Fail(_)
+        ));
+        assert!(matches!(
+            on_seat(&separate, "seat-lab", &paths, false).1,
+            Pass(_)
+        ));
         let mouse = separate.replace("ID_INPUT_KEY=1", "ID_INPUT_MOUSE=1");
-        assert!(matches!(on_seat(&mouse, "seat0", &paths).1, Warn(_)));
+        assert!(matches!(on_seat(&mouse, "seat0", &paths, false).1, Warn(_)));
     }
 
     #[test]
@@ -290,7 +318,7 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    on_seat(info, "seat0", &["/dev/input/event2".into()]).1,
+                    on_seat(info, "seat0", &["/dev/input/event2".into()], false).1,
                     Unknown(_)
                 ),
                 "{info}"

@@ -28,9 +28,12 @@ Lightweight, on-demand Linux desktop session manager.
 
 Usage: desktop-session [OPTIONS]
        desktop-session check
+       desktop-session start
 
 Commands:
   check            Check local session readiness without starting graphics
+  start            Run Sway in the foreground on the active local console
+                   Exit with Super+Shift+E or Ctrl+Alt+Shift+Q
 
 Options:
   -h, --help       Display help information
@@ -70,6 +73,40 @@ fn rejects_unknown_and_combined_arguments() {
     assert_error(&["check".as_ref(), "--help".as_ref()], "--help");
     assert_error(&["check".as_ref(), "check".as_ref()], "check");
     assert_error(&["--check".as_ref()], "--check");
+    assert_error(&["--start".as_ref()], "--start");
+    assert_error(&["start".as_ref(), "--help".as_ref()], "--help");
+    assert_error(&["start".as_ref(), "start".as_ref()], "start");
+}
+
+#[test]
+fn start_rejects_ssh_or_unsupported_platform_before_launch() {
+    let output = Command::new(env!("CARGO_BIN_EXE_desktop-session"))
+        .arg("start")
+        .env("SSH_CONNECTION", "private-value\nforged")
+        .env_remove("XDG_RUNTIME_DIR")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        output.stderr,
+        b"Cannot start a desktop session through SSH.\n"
+    );
+    #[cfg(not(target_os = "linux"))]
+    assert_eq!(
+        output.stderr,
+        b"[FAIL] Unsupported platform. Use x86_64 Ubuntu Server 24.04 LTS.\n"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn failed_preflight_never_announces_startup() {
+    let output = run(&["start".as_ref()]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(!output.stderr.is_empty());
 }
 
 #[test]

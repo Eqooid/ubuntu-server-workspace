@@ -2,6 +2,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 mod linux;
+pub(crate) use linux::{LocalSession, SWAY};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Finding {
@@ -28,7 +29,21 @@ impl Finding {
 }
 
 pub fn run() -> ExitCode {
-    report(&linux::inspect(), io::stdout().lock(), io::stderr().lock())
+    let (checks, _) = linux::inspect(false);
+    report(&checks, io::stdout().lock(), io::stderr().lock())
+}
+
+pub fn for_start() -> Result<LocalSession, &'static str> {
+    if linux::ssh_present() {
+        return Err("Cannot start a desktop session through SSH.");
+    }
+    let (checks, local) = linux::inspect(true);
+    for check in checks {
+        if let Finding::Fail(message) | Finding::Unknown(message) = check {
+            return Err(message);
+        }
+    }
+    local.ok_or("Cannot establish a local session. Sign in on the active VT.")
 }
 
 fn report(checks: &[Finding], mut out: impl Write, mut err: impl Write) -> ExitCode {

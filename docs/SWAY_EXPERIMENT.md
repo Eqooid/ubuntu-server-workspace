@@ -10,8 +10,9 @@ remains the leading compositor candidate. Release qualification remains open.
 
 Separately approved work may proceed on non-graphical architecture, Rust core
 functionality, CLI behavior, readiness diagnostics and testable lifecycle logic.
-The current [0.1.0-dev CLI](../crates/desktop-session/src/main.rs) handles help,
-version, read-only readiness checks and errors. It does not launch Sway.
+The T06 CLI handled help, version, read-only readiness checks and errors.
+The [T07 launcher](ARCHITECTURE.md#t07-foreground-session) embeds this experiment's
+configuration. Its native verification is separate from the evidence below.
 
 | Work | Disposition |
 |---|---|

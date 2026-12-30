@@ -1,8 +1,10 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 mod cli;
 #[cfg(target_os = "linux")]
 mod readiness;
+#[cfg(target_os = "linux")]
+mod start;
 
 use cli::Action;
 use std::env;
@@ -15,9 +17,12 @@ Lightweight, on-demand Linux desktop session manager.
 
 Usage: desktop-session [OPTIONS]
        desktop-session check
+       desktop-session start
 
 Commands:
   check            Check local session readiness without starting graphics
+  start            Run Sway in the foreground on the active local console
+                   Exit with Super+Shift+E or Ctrl+Alt+Shift+Q
 
 Options:
   -h, --help       Display help information
@@ -29,8 +34,10 @@ fn main() -> ExitCode {
         Ok(Action::Version) => concat!("desktop-session ", env!("CARGO_PKG_VERSION")),
         #[cfg(target_os = "linux")]
         Ok(Action::Check) => return readiness::run(),
+        #[cfg(target_os = "linux")]
+        Ok(Action::Start) => return start::run(),
         #[cfg(not(target_os = "linux"))]
-        Ok(Action::Check) => {
+        Ok(Action::Check | Action::Start) => {
             let _ = writeln!(
                 io::stderr(),
                 "[FAIL] Unsupported platform. Use x86_64 Ubuntu Server 24.04 LTS."

@@ -3,7 +3,7 @@ use super::{
     SWAY, contents, field, properties,
 };
 use std::os::unix::fs::MetadataExt;
-use std::{env, fs, io, path::Path};
+use std::{fs, io, path::Path};
 
 pub(super) fn identity(status: Option<&str>) -> Option<(u32, u32)> {
     let mut ids = status?
@@ -219,10 +219,7 @@ pub(super) fn inspect(uid: Option<u32>, checks: &mut Vec<Finding>) -> Option<Str
         "Id,User,Class,Type,Display,Remote,State,Active,Seat,TTY,VTNr",
     );
     let login = data.as_deref();
-    if ["SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"]
-        .iter()
-        .any(|key| env::var_os(key).is_some_and(|v| !v.is_empty()))
-    {
+    if super::ssh_present() {
         checks.push(Warn(
             "SSH indicators present. Only a verified local console is eligible.",
         ));
