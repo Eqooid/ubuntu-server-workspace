@@ -246,8 +246,24 @@ Development measurements on 2026-12-30 under WSL Ubuntu 24.04, stable rustc and 
 | desktop-session | 674,608 | 685,752 | +11,144 (+1.65%) |
 | workspace-home | absent | 2,769,480 | New separate client |
 
-Home aims for ≤20 MiB idle PSS. Complete desktop targets remain ≤150 MiB, review above 250 MiB, strictly below 300,000,000 bytes and average CPU below 1% of a single logical CPU. Runtime PSS, CPU, GPU, startup and shutdown times remain unmeasured for T10. The T11 procedure and historical results above are unchanged.
+Home aims for ≤20 MiB idle PSS. Complete desktop targets remain ≤150 MiB, review above 250 MiB, strictly below 300,000,000 bytes and average CPU below 1% of a single logical CPU. Native PSS and CPU observations follow below. GPU use and end-to-end startup and shutdown timing remain unqualified. The T11 procedure and historical results above are unchanged.
 
 The renderer keeps at most two independently released ARGB8888 buffers. Calculated pixel storage per 640×420 buffer is 1,075,200 bytes at 1× or 4,300,800 bytes at 2×. Limits are 8,192 logical pixels per dimension, scale 1–4 and 32 MiB per image before allocation. Unusable sizes fail the client instead of growing the pool. Old sizes retire on release. Large surfaces can exceed the idle target. Font input is capped at 4 MiB per file with a fixed set of up to 285 cached outlines. There is no second full-frame drawing image, idle refresh or live monitoring.
 
-An isolated WSL wire fixture drove both debug and release binaries through configure, first frame callback, two busy buffers, deferred resize, release, pointer request, error response, close request and shutdown. After release it observed destruction of the old pool and buffer and no new draw in a brief static check. This verifies event behavior in the fixture only. Physical presentation and settled idle cost remain open.
+An isolated WSL wire fixture drove both debug and release binaries through configure, first frame callback, two busy buffers, deferred resize, release, pointer request, error response, close request and shutdown. After release it observed destruction of the old pool and buffer and no new draw in a brief static check. This verifies event behavior in the fixture only. Physical observations follow separately.
+
+### Native T10 observations
+
+On 2026-12-30 the owner [conditionally accepted T10](DEVELOPMENT.md#t10-workspace-home) at `f2f8417` after two physical Ubuntu Server sessions. The native GNU release executables measured **695,648 bytes** for `desktop-session` and **2,868,952 bytes** for `workspace-home`.
+
+| Session and state | Supervisor PSS (MiB) | Home PSS (MiB) | Observed total PSS (MiB) | CPU window (s) | CPU (% of one core) |
+|---|---:|---:|---:|---:|---:|
+| 1 · Home only | 0.67 | 3.53 | 89.21 | 5.038 | 4.962 |
+| 1 · One terminal | 0.67 | 3.48 | 102.99 | 5.062 | 1.185 |
+| 2 · One terminal | 0.68 | 3.48 | 102.77 | 5.063 | 0.00 |
+| 2 · Two terminals | 0.68 | 3.45 | 106.96 | 5.090 | 0.00 |
+| 2 · All terminals closed | 0.69 | 3.53 | 89.37 | 5.044 | 0.00 |
+
+Workspace Home ranged from 3.45–3.53 MiB and the supervisor from 0.67–0.69 MiB. Totals sum unrounded PSS for observed session processes, including Sway and any Foot and shell children present. These snapshots exclude potential shared-service deltas.
+
+The three short idle samples in session 2 recorded 0.00% at the 100 Hz process accounting resolution. No CPU ticks were observed during those windows. The higher session 1 readings remain part of the record. Interaction may have contributed. These windows cannot establish sustained idle CPU, redraw frequency or release budget compliance. Formal performance qualification remains assigned to T11.

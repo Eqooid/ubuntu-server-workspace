@@ -67,6 +67,6 @@ The client dispatches XKB keyboard events, pointer frames, output scale, XDG con
 
 ## Approved direction for later tasks
 
-T08 received conditional acceptance. [Exceptional recovery](DEVELOPMENT.md#t08-shutdown-and-recovery) and T10 native validation remain open. Future clients must start only after compositor readiness and remain within the controller's ownership boundary. Work launched inside a session terminal can end with it. Existing server workloads and access through other consoles or SSH must survive session failure.
+T08 received conditional acceptance. [Exceptional recovery](DEVELOPMENT.md#t08-shutdown-and-recovery) remains open. Two physical sessions verified normal startup and cleanup for [conditionally accepted T10](DEVELOPMENT.md#t10-workspace-home). Future clients must start only after compositor readiness and remain within the controller's ownership boundary. Work launched inside a session terminal can end with it. Existing server workloads and access through other consoles or SSH must survive session failure.
 
 See [specification §§4–8 and 21](PROJECT_MASTER_SPECIFICATION.md) for lifecycle, interface boundaries and exclusions.

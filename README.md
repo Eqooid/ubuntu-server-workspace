@@ -2,7 +2,7 @@
 
 [Eqooid/ubuntu-server-workspace](https://github.com/Eqooid/ubuntu-server-workspace) develops a lightweight desktop for x86_64 Ubuntu Server 24.04 LTS. The server boots to a shell and independent workloads continue without a desktop.
 
-**T10 · 0.1.0-dev** adds Workspace Home, a native Rust Wayland window. The owner reports that [T09 terminal validation](docs/DEVELOPMENT.md#t09-terminal-validation) passed. T10 awaits independent review and separate authorization for physical validation. T08 and NV01 conditions remain open. This development build has no production or hardware certification. Licensing remains undecided.
+**T10 · 0.1.0-dev** adds Workspace Home, a native Rust Wayland window. The owner reports that [T09 terminal validation](docs/DEVELOPMENT.md#t09-terminal-validation) passed. The owner [conditionally accepted T10](docs/DEVELOPMENT.md#t10-workspace-home) after two successful physical sessions. Visual review, additional scaling checks, independent interaction checks and formal performance qualification remain open. T08 and NV01 conditions remain open. This development build has no production or hardware certification. Licensing remains undecided.
 
 The planned v0.1.0 release adds manual startup from a local console, an existing Wayland compositor, terminal access, one native Rust window and clean return to the shell.
 

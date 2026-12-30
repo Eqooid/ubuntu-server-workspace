@@ -133,7 +133,17 @@ For FR-05 through FR-12 build the production pair with `cargo build --release --
 
 Run the workspace checks above. Linux fixtures simulate Sway, Home and Foot with private paths and children. For offline inspection set `HOME_PREVIEW_DIR` to an existing private directory outside version control and run `cargo test --locked -p workspace-home fallback_and_offline_rendering -- --nocapture`. The renderer test writes raw BGRA files at 640×420, 360×320 and 1280×840 when supported fonts are present. The session label represents the connected view under test. The hostname belongs to the rendering machine. Never use these files as physical validation evidence.
 
-**Physical procedure, pending independent review and separate owner authorization**
+**Native validation · 2026-12-30 · Conditionally accepted by the owner**
+
+On physical Ubuntu Server 24.04.5 LTS x86_64 at `f2f841720bdb7d57f697db042fb1bc4ac8b36b20`, stable Rust 1.101.0 passed formatting, warning-denied Clippy, 81/81 workspace tests and the debug, release and production pair builds. Startup through SSH was rejected with status 1.
+
+Both owner-launched sessions on tty1 started Sway and Workspace Home and exited normally with status 0. Sway reported a 640 × 395 Home window on a 1920 × 1080 output at 100% scale. The second session showed two tiled Foot windows with independent shells. Closing them one at a time left Home running and focused.
+
+Immediate and approximately +60 s checks after each exit found no surviving observed desktop processes, abandoned runtime files or session sockets. The reservation was available. The original shell PID, TTY and terminal settings were preserved. Follow-up checks confirmed foreground shell recovery and SSH access. All 22 monitored services remained active with unchanged restart counts and activation timestamps at the observed boundaries.
+
+**Conditions.** The owner reported smooth operation. Physical visual review is deferred because no photos were captured. Additional scales and independent verification of each keyboard, pointer and exit path remain pending. The [native measurements](PERFORMANCE.md#native-t10-observations) are preliminary. Formal performance qualification remains assigned to T11.
+
+**Physical regression procedure for separately authorized runs**
 
 1. Review [native prerequisites](DEPENDENCY_REVIEW.md#t10-workspace-home), verify the release pair, executable permissions and libraries, repeat the workspace checks and confirm SSH start rejection. Keep SSH and an alternate VT available. Record the original shell, seat, workloads and runtime entries.
 2. From the foreground local VT run `desktop-session check` then `desktop-session start`. Verify one floating Home, correct hostname and no automatic terminal. Check both focus directions, Enter, Space, Escape, pointer hover, drag cancellation, focus loss, resizing and text at supported scales. Compare both palettes, font coverage and title contrast.
