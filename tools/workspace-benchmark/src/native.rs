@@ -168,6 +168,11 @@ impl Trace {
             count += 1;
             let Identity { pid, start } = t.id;
             let maps = fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).unwrap_or_default();
+            // A protected service can still expose approximate RSS. Never fill PSS from it.
+            let rss = kib(&maps, "Rss:").or_else(|| {
+                let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+                kib(&status, "VmRSS:")
+            });
             if !task(pid).is_some_and(|now| now.id == t.id && now.parent == t.parent) {
                 missing += 1;
                 if group != "workload" {
@@ -183,7 +188,7 @@ impl Trace {
                 t.own,
                 t.waited,
                 cell(kib(&maps, "Pss:")),
-                cell(kib(&maps, "Rss:"))
+                cell(rss)
             );
         }
         let status = if complete { "ok" } else { "incomplete" };

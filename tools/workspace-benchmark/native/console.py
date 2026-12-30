@@ -229,14 +229,28 @@ def graphics(sway, request):
                            if lib in maps])
 
 
+def gpu_power():
+    values = {}
+    for pattern in ("card*/gt/gt*/rc6_residency_ms", "card*/device/power/runtime_status",
+                    "card*/device/power/runtime_suspended_time"):
+        for path in Path("/sys/class/drm").glob(pattern):
+            try:
+                values[str(path)] = path.read_text().strip()
+            except OSError:
+                values[str(path)] = None
+    return dict(at_ns=time.monotonic_ns(), counters=values)
+
+
 def sample(series, label, root=0):
     directory = series / label
     directory.mkdir()
+    save(directory / "power-start.json", gpu_power())
     with (directory / "observer.log").open("x") as log:
         observer = subprocess.Popen([BIN / "workspace-benchmark", f"--native={root}"],
                                     cwd=directory, stdout=log, stderr=log)
         # Block without periodic Python wakeups for the whole measurement.
         status = observer.wait()
+    save(directory / "power-end.json", gpu_power())
     runs = list((directory / "benchmark-results").glob("*/summary.md"))
     check(len(runs) == 1, "Missing benchmark summary.")
     path = runs[0].parent
