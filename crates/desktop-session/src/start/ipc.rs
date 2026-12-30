@@ -24,12 +24,14 @@ fn read_until(
     stream: &mut UnixStream,
     mut buffer: &mut [u8],
     deadline: Instant,
-    signals: &linux::Signals,
+    signals: Option<&linux::Signals>,
 ) -> Result<(), &'static str> {
     while !buffer.is_empty() {
         // Bound interruption latency even if the verified peer stops midway
         // through a reply. Never renew the overall startup deadline.
-        signals.check()?;
+        if let Some(signals) = signals {
+            signals.check()?;
+        }
         stream
             .set_read_timeout(Some(remaining(deadline)?.min(Duration::from_millis(50))))
             .map_err(|_| IPC_FAILED)?;
@@ -50,30 +52,64 @@ fn read_until(
 fn exchange(
     stream: &mut UnixStream,
     deadline: Instant,
-    signals: &linux::Signals,
+    signals: Option<&linux::Signals>,
+    request: &[u8],
 ) -> Result<(), &'static str> {
     stream.set_nonblocking(false).map_err(|_| IPC_FAILED)?;
     stream
         .set_write_timeout(Some(remaining(deadline)?.min(Duration::from_millis(50))))
         .map_err(|_| IPC_FAILED)?;
-    stream.write_all(REQUEST).map_err(|_| IPC_FAILED)?;
+    stream.write_all(request).map_err(|_| IPC_FAILED)?;
     let mut header = [0; 14];
     read_until(stream, &mut header, deadline, signals)?;
     let mut body = [0; 64];
     let length = u32::from_ne_bytes(header[6..10].try_into().unwrap()) as usize;
-    if header[..6] != REQUEST[..6] || header[10..] != REQUEST[10..] || length > body.len() {
+    if header[..6] != REQUEST[..6] || header[10..] != request[10..14] || length > body.len() {
         return Err(IPC_FAILED);
     }
     read_until(stream, &mut body[..length], deadline, signals)?;
-    // This configuration defines no additional binding modes. Accept either
-    // compact or spaced JSON, without accepting arbitrary response text.
-    let mode = std::str::from_utf8(&body[..length])
-        .ok()
-        .and_then(|s| s.trim().strip_prefix('[')?.strip_suffix(']'));
-    if mode.map(str::trim) != Some("\"default\"") {
+    let reply = std::str::from_utf8(&body[..length])
+        .map_err(|_| IPC_FAILED)?
+        .trim();
+    let inner = |left, right| reply.strip_prefix(left).and_then(|s| s.strip_suffix(right));
+    let valid = if request == REQUEST {
+        inner('[', ']').is_some_and(|s| {
+            s.split(',')
+                .map(str::trim)
+                .eq([r#""default""#, r#""work""#, r#""confirm""#])
+        })
+    } else {
+        inner('[', ']')
+            .and_then(|s| s.trim().strip_prefix('{')?.strip_suffix('}'))
+            .and_then(|s| s.split_once(':'))
+            .is_some_and(|(key, value)| key.trim() == r#""success""# && value.trim() == "true")
+    };
+    if !valid {
         return Err(IPC_FAILED);
     }
     Ok(())
+}
+
+pub(super) fn protect_exit(
+    path: &Path,
+    pid: u32,
+    uid: u32,
+    work: bool,
+) -> Result<(), &'static str> {
+    // RUN_COMMAND (0), fixed commands only. Don't consume supervisor signals
+    // here: the active loop must handle them even if a launch fails.
+    let request: &[u8] = if work {
+        b"i3-ipc\x09\0\0\0\0\0\0\0mode work"
+    } else {
+        b"i3-ipc\x0c\0\0\0\0\0\0\0mode default"
+    };
+    let mut stream = linux::connect_child(path, pid, uid).map_err(|_| IPC_FAILED)?;
+    exchange(
+        &mut stream,
+        Instant::now() + Duration::from_millis(250),
+        None,
+        request,
+    )
 }
 
 fn alive(child: &mut Child) -> Result<(), &'static str> {
@@ -105,7 +141,7 @@ pub(super) fn wait(
         });
         match connection {
             Ok(mut stream) => {
-                let reply = exchange(&mut stream, deadline, signals);
+                let reply = exchange(&mut stream, deadline, Some(signals), REQUEST);
                 signals.check()?;
                 alive(child)?;
                 if Instant::now() >= deadline {

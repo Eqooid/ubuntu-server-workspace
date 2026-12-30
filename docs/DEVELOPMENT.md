@@ -102,11 +102,25 @@ The owner accepted T07 on physical Ubuntu hardware with 65 passing tests, zero t
 
 Run `cargo test --locked -p desktop-session --bin desktop-session start::` for the Linux lifecycle cases. These headless tests use private directories, a simulated IPC peer, isolated supervisor processes and bounded waits. They exercise signals, forced shutdown, parent death, reservation reuse and unrelated resources without launching Sway. They cannot establish real console or graphics recovery.
 
-On the Windows checkout under WSL2, stable Rust 1.101.0 with `rust-lld` and target `x86_64-unknown-linux-musl` produced a 757,928-byte T07 release executable at `2ed6d06` and a 774,856-byte T08 release executable (+16,928 bytes, 2.23%). All 67 workspace tests passed in that Linux environment. Windows-native compilation and native Ubuntu T08 size, PSS and graphical behavior remain unverified.
+On the Windows checkout under WSL2, stable Rust 1.101.0 with `rust-lld` and target `x86_64-unknown-linux-musl` produced a 757,928-byte T07 release executable at `2ed6d06` and a 774,856-byte T08 release executable (+16,928 bytes, 2.23%). All 67 workspace tests passed in that Linux environment.
+
+**T08 conditionally accepted at `e12ad94`.** On physical Ubuntu all 67 tests passed and the release executable measured 649,832 bytes. Normal keyboard shutdown returned 0. The observer expired before exit, leaving shutdown latency and immediate cleanup unmeasured. Checks around +24 and +60 seconds found no residue. A second reservation succeeded. Controlled SIGTERM to the verified supervisor returned 1 in 75.77 ms with cleanup observed at +20 ms and +60 seconds. Original shell, keyboard, tty1, SSH and nine monitored services were preserved at the observed boundaries. Supervisor PSS was 633 and 724 KiB respectively. These snapshots do not qualify full performance or uninterrupted workload health. Other physical interruption, crash, timeout and escalation scenarios remain open.
 
 After GitHub review and separate owner authorization on physical Ubuntu Server, repeat the T06 and T07 checks above. Record the toolchain, build settings, size, idle PSS, shutdown latency and comparison conditions. For each separately approved interruption or crash case, record the original session identities, triggering event, receipt of diagnostics, exit status, escalation if any and actual recovery steps. Include startup interruption, active interruption, unexpected compositor exit and supervisor loss. Never assume a surviving PID belongs to the trial.
 
 Verify keyboard and VT recovery, original shell continuity, a fresh reservation, SSH access and independent workload health. Inspect processes, device holders, runtime directories, locks and sockets immediately and after 60 seconds. Record residuals and visibility limits. Follow [manual recovery guidance](../README.md#shutdown-and-recovery) if uncertain. Fault injection and real compositor termination require explicit authorization.
+
+### T09 terminal validation
+
+WSL2 verification with the same musl toolchain as T08 produced an 809,520-byte release executable (+34,664 bytes). All 72 tests passed. Simulated clients exercise the actual printenv request channel, mode commands, failed spawn and retry, independent close, reopen and cleanup. Windows-native compilation and physical T09 behavior remain unverified.
+
+After independent review and separate authorization for native installation and validation:
+
+1. Repeat the [package and unit review](DEPENDENCY_REVIEW.md#t09-foot-on-the-physical-host). Before provisioning, check that missing Foot warns and permits desktop exit. After owner-controlled installation, inspect user units and run `/usr/bin/foot --check-config --config crates/desktop-session/src/start/foot.ini`. Repeat workspace checks and SSH rejection.
+2. On the physical foreground VT with alternate recovery available, record the T07 baseline and run `desktop-session start`. Confirm no terminal until requested. Exercise both launch shortcuts, Ctrl+Shift+N, focus, interactive typing, Ctrl+C, copy/paste, independent shell exit, last close and reopen. Check separate standalone processes, no Foot server and no XWayland.
+3. With disposable terminals, test both desktop exit shortcuts, the warning, Escape cancellation and repeat confirmation. Repeat T08 continuity and cleanup checks including Foot, its shells, sockets and configurations. Record PSS snapshots against provisional supervisor/Sway/one Foot targets below 1/100/20 MiB respectively. Preserve T11 and all existing release gates.
+
+**Static visual review (§§15–16).** Native tiled terminals provide interactive text. Title bars identify focus and warn about unsaved work. The owner-suggested opaque Graphite and Steel Blue colors, 8 px padding, 14/20 monospace text and local fallback keep the layout compact. No extra panels, illustrative elements, effects or animated dashboards are needed. Verify actual fonts, contrast, keyboard access, scaling and idle costs on hardware.
 
 ### Outstanding qualification
 
@@ -116,4 +130,4 @@ Check the [T05 decision and NV01 obligations](SWAY_EXPERIMENT.md) before relying
 
 Write clear English and idiomatic safe Rust. Keep parsing separate from I/O, return expected errors explicitly and avoid panics on external input. Use native arguments, escape diagnostics and keep changes focused.
 
-T08 uses the Rust standard library and a small Linux ABI wrapper. See [security boundaries](SECURITY.md) for that wrapper and the Ubuntu utilities used by diagnostics. Keep Cargo.lock under version control and let Cargo generate it. Later dependencies need separate approval and the review in specification §8. Explain alternatives, source, maintenance, license, security, default features, transitive cost, binary size, runtime impact and removal. Review lockfile changes alongside the manifest.
+T09 uses the Rust standard library and a small Linux ABI wrapper. See [security boundaries](SECURITY.md) for that wrapper and the Ubuntu utilities used by diagnostics. Keep Cargo.lock under version control and let Cargo generate it. Later dependencies need separate approval and the review in specification §8. Explain alternatives, source, maintenance, license, security, default features, transitive cost, binary size, runtime impact and removal. Review lockfile changes alongside the manifest.

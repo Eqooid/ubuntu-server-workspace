@@ -25,13 +25,13 @@ Unit tests exercise simulated terminal, session, device and permission states. I
 
 1. `src/start` runs the shared inspection with stricter SSH and keyboard requirements. Both exit shortcuts need a keyboard. The check command retains its original warnings.
 2. The controller requires `XDG_RUNTIME_DIR` to match `/run/user/<uid>` and takes an exclusive nonblocking `File::try_lock` on that directory. The kernel arbitrates simultaneous starts. There is no PID file or lock file to reclaim. The supervisor holds the descriptor through cleanup and explicitly unlocks it before closing.
-3. A fresh mode-0700 subdirectory contains a mode-0600 copy of the embedded experiment configuration. The controller launches only `/usr/bin/sway -c <absolute-config-path>`. Sway chooses its renderer and manages the display, input and Wayland sockets. XWayland, swaybg and swaynag stay disabled.
-4. Within ten seconds of launch the controller must connect to the new private IPC path, verify the kernel peer PID and UID against the unreaped child and account, and receive a valid [GET_BINDING_MODES reply](https://manpages.ubuntu.com/manpages/noble/man7/sway-ipc.7.html) containing only the default mode. It checks child status again before announcing readiness. This proves IPC responsiveness. Display output, keyboard delivery and renderer selection need physical verification.
+3. A fresh mode-0700 subdirectory contains a mode-0600 copy of the embedded session configuration. The controller launches `/usr/bin/sway -c <absolute-config-path>`. Sway chooses its renderer and manages the display, input and Wayland sockets. XWayland, swaybg and swaynag stay disabled.
+4. Within ten seconds of launch the controller must connect to the new private IPC path, verify the kernel peer PID and UID against the unreaped child and account, and receive a valid [GET_BINDING_MODES reply](https://manpages.ubuntu.com/manpages/noble/man7/sway-ipc.7.html) matching the configured modes. It checks child status again before announcing readiness. This proves IPC responsiveness. Display output, keyboard delivery and renderer selection need physical verification.
 5. The supervisor remains in the shell's foreground job. It never reads keyboard input, changes terminal settings or signals a process group. Sway handles the exit bindings and the display transition. T08 extends the wait and cleanup below.
 
 ## T08 shutdown and recovery
 
-Only `start` blocks SIGINT, SIGTERM, SIGHUP and SIGCHLD. A hangup can mean the controlling terminal disappeared. The single foreground supervisor checks pending signals after the bounded preflight and during startup. IPC reads use intervals of at most 50 ms within the original ten-second deadline. During active operation [sigwaitinfo](https://man7.org/linux/man-pages/man2/sigwaitinfo.2.html) sleeps until a signal arrives. SIGCHLD prompts a child status check. There is no worker, asynchronous handler or idle timer.
+Only `start` blocks SIGINT, SIGTERM, SIGHUP and SIGCHLD. A hangup can mean the controlling terminal disappeared. The single foreground supervisor checks pending signals after the bounded preflight and during startup. IPC reads use intervals of at most 50 ms within the original ten-second deadline. T09 extends the active wait to block on [signalfd](https://man7.org/linux/man-pages/man2/signalfd.2.html) and terminal requests together. SIGCHLD prompts a child status check. There is no worker, asynchronous handler or idle timer.
 
 The controller records the open storage and direct child as each becomes available. All outcomes use the same cleanup. A reaped child needs no signal. Otherwise the supervisor requests SIGTERM, waits up to one second and checks ownership again before using SIGKILL on a still-unreaped child. It allows another second to reap. These waits check status at intervals of at most 25 ms. Further interrupts stay blocked through cleanup and cannot shorten or restart the deadlines. Reaping failure leaves the files for inspection. The reservation spans cleanup and closes on return. Cleanup errors are reported independently of the initiating failure.
 
@@ -41,15 +41,23 @@ Before exec the child requests [parent-death SIGTERM](https://man7.org/linux/man
 
 SIGKILL, power loss and kernel failure cannot run normal cleanup. The lock coordinates cooperating launchers on the same runtime inode. The descriptor closes on exec in Sway, so supervisor death releases the lock independently of Sway's exit. Console checks can miss a surviving compositor. Follow the [manual recovery procedure](../README.md#shutdown-and-recovery) before retrying. The launcher never scavenges old configurations or sockets.
 
+## T09 standalone terminals
+
+The [production configuration](../crates/desktop-session/src/start/sway.conf) extends the experiment's controls. The historical experiment stays unchanged. Binding events alone do not supply the Wayland display chosen inside Sway. Instead each non-repeating launch binding runs the same literal `/usr/bin/printenv WAYLAND_DISPLAY` via [Sway exec](https://github.com/swaywm/sway/blob/1.9/sway/commands/exec_always.c). A private Unix datagram pair on compositor stdout carries the display name. This short-lived helper exits immediately. No named endpoint or client discovery scan is required.
+
+After readiness, the supervisor checks the display peer, switches Sway from `default` to `work` before the first launch and spawns standalone Foot with the verified connection. Up to 32 direct children can be tracked. A failed launch permits retry. The last close restores `default`. These fixed mode commands require successful replies from the verified Sway IPC peer within 250 ms each. The `work` exit chords select `confirm` and warn in Foot title bars. Escape cancels and another exit chord invokes Sway's own exit. Empty-session exit remains direct. Keyboard confirmation stays inside Sway.
+
+On interruption the supervisor stops accepting requests and sends TERM to its Foot children before stopping Sway. On compositor exit it reaps or stops remaining terminals. All windows share 450 ms for graceful exit and 450 ms for reaping after targeted escalation. Forced closure or incomplete cleanup fails the session. Every direct child uses the parent-death safeguard. Shell jobs can hang up or detach and are outside the direct-child guarantee. No name or group sweeps are performed.
+
 ## Development tooling
 
 `tools/workspace-benchmark` is a separate, manually invoked development executable. It reads Linux counters during a bounded window, writes local evidence and exits. Neither package depends on the other. The production CLI never starts the observer.
 
 ## Approved direction for later tasks
 
-Native shutdown and recovery qualification remains pending. Future clients must start only after compositor readiness and remain within the controller's ownership boundary.
+T08 received conditional acceptance. [Exceptional recovery and T09 native validation](DEVELOPMENT.md#t08-shutdown-and-recovery) remain open. Future clients must start only after compositor readiness and remain within the controller's ownership boundary.
 
-An existing Wayland compositor will handle input, focus and windows. The terminal and native Rust session information window will be clients. Keep graphics and rendering dependencies isolated from informational operations. Sway and Foot are evaluation candidates. Selection and supervision details require evidence.
+Sway handles input, focus and windows. Foot is the first supported terminal. A future native Rust session information window will also be a client. Keep graphics and rendering dependencies isolated from informational operations. Release qualification still requires physical evidence.
 
 The GUI will present session state and keyboard-accessible controls. A possible later TUI may offer keyboard selection over shared operations without graphics. Neither interface may own independent host services. Work launched inside a session terminal can end with it. Existing server workloads and access through other consoles or SSH must survive session failure.
 

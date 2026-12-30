@@ -2,7 +2,7 @@
 
 [Eqooid/ubuntu-server-workspace](https://github.com/Eqooid/ubuntu-server-workspace) develops a lightweight desktop for x86_64 Ubuntu Server 24.04 LTS. The server boots to a shell and independent workloads continue without a desktop.
 
-**T08 · 0.1.0-dev** adds bounded shutdown and recovery to the foreground Sway launcher. The owner verified normal T07 startup and exit on physical Ubuntu hardware. Native T08 verification remains pending. This development build has no production or hardware certification. Licensing remains undecided.
+**T09 · 0.1.0-dev** adds standalone Foot terminals on demand. The owner conditionally accepted [T08 shutdown and recovery](docs/DEVELOPMENT.md#t08-shutdown-and-recovery). Physical T09 validation remains pending. This development build has no production or hardware certification. Licensing remains undecided.
 
 The planned v0.1.0 release adds manual startup from a local console, an existing Wayland compositor, terminal access, one native Rust window and clean return to the shell.
 
@@ -42,13 +42,30 @@ A pass is a snapshot. Renderer, modesetting, input operation and compositor star
 
 From an active local text VT on a prepared Ubuntu Server host, run `desktop-session start` as an ordinary user. The command performs its own checks. It also requires the login's private `/run/user/<uid>` runtime directory and a detected keyboard. SSH indicators block startup. Keep the command in the foreground.
 
-Expect an empty display with no terminal, bar or wallpaper. Use **Super+Shift+E** or **Ctrl+Alt+Shift+Q** to exit directly and return to the invoking shell. The launcher verifies a response from its own Sway process and waits for it to exit. A second start cannot take over the reservation.
+Expect an empty display with no terminal, bar or wallpaper. The launcher verifies a response from its own Sway process and waits for it to exit. A second start cannot take over the reservation.
 
-The minimal [configuration](experiments/sway/config) is embedded in the executable. Startup leaves user and system configuration alone.
+### Using Foot
+
+Terminal access requires the Ubuntu `foot` package at `/usr/bin/foot`. Review the [proposed package transaction](docs/DEPENDENCY_REVIEW.md#t09-foot-on-the-physical-host) before separately authorized installation. No server mode or additional font is required.
+
+| Action | Control |
+|---|---|
+| Open a new terminal | **Super+Enter** or **Ctrl+Alt+T** |
+| Open another while working | Either shortcut or **Ctrl+Shift+N** |
+| Focus the adjacent tile | **Super+Left** or **Super+Right** |
+| Close one shell | Type `exit` or use **Ctrl+D** at an empty shell prompt |
+| Exit the desktop | **Super+Shift+E** or **Ctrl+Alt+Shift+Q** |
+| With terminals open | Repeat the exit shortcut to confirm or press **Esc** to cancel |
+
+Each request opens a separate interactive shell in your home directory. Closing the last terminal leaves Sway ready for another request. If Foot is missing or fails to start, check the launcher's stderr on the original VT, which may be hidden until exit. Check the package and permissions, then retry the shortcut. The launcher never installs packages or restarts a failed terminal automatically.
+
+**Save work before leaving.** Confirmed exit, interruption or a compositor crash can close every session terminal and hang up its shell and jobs. Keep independent server workloads outside these terminals.
+
+The embedded [Sway configuration](crates/desktop-session/src/start/sway.conf) and [Foot configuration](crates/desktop-session/src/start/foot.ini) use private runtime copies. Startup leaves persistent user and system configuration alone.
 
 ## Shutdown and recovery
 
-Use either exit shortcut for a normal shutdown. The launcher waits for Sway and removes its private configuration before reporting success. SIGINT, SIGTERM or a terminal hangup (SIGHUP) interrupts the launcher and returns 1 even if Sway then exits cleanly. On interruption or failed startup the launcher requests termination of its own child, allows one second for exit and, if necessary, allows one more second after forced termination.
+The launcher reaps its terminals and Sway and removes private configurations before reporting success. SIGINT, SIGTERM or a terminal hangup (SIGHUP) interrupts the launcher and returns 1 even if Sway then exits cleanly. Owned terminals share a 450 ms grace period and another 450 ms after forced termination. Sway retains its separate one-second grace and one-second escalation deadlines.
 
 If the display or keyboard stops responding, use an alternate text VT or existing SSH access. Check the original shell, VT, account, process start times, parent relationship and exact executable and configuration arguments. Prefer the exit shortcut if Sway still responds. Only with authorization and a uniquely identified live supervisor, request SIGTERM for that single supervisor. If it died and Sway survived, independently verify the orphan against the original session before requesting authorized termination of that one process. Stop if ownership is uncertain.
 

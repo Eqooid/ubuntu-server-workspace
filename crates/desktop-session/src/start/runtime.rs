@@ -1,9 +1,10 @@
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-const CONFIG: &[u8] = include_bytes!("../../../../experiments/sway/config");
+const CONFIG: &[u8] = include_bytes!("sway.conf");
+const FOOT: &[u8] = include_bytes!("foot.ini");
 
 pub(super) fn standard_path(uid: u32, supplied: Option<&Path>) -> Result<PathBuf, &'static str> {
     let expected = PathBuf::from(format!("/run/user/{uid}"));
@@ -73,6 +74,7 @@ pub(super) struct Storage {
     dir: PathBuf,
     directory: File,
     config: Option<File>,
+    foot: Option<File>,
 }
 
 impl Storage {
@@ -103,6 +105,7 @@ impl Storage {
             dir: runtime.join(name),
             directory,
             config: None,
+            foot: None,
         })
     }
 
@@ -132,6 +135,29 @@ impl Storage {
         Ok((config, socket))
     }
 
+    pub(super) fn foot_config(&mut self) -> io::Result<PathBuf> {
+        let path = self.dir.join("foot.ini");
+        if !self.intact() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if self.foot.is_none() {
+            let created = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(pinned(&self.directory).join("foot.ini"))?;
+            self.foot.insert(created).write_all(FOOT)?;
+        }
+        let file = self.foot.as_ref().unwrap();
+        let mut bytes = [0; FOOT.len()];
+        file.read_exact_at(&mut bytes, 0)?;
+        if !unchanged(&path, file) || file.metadata()?.len() != FOOT.len() as u64 || bytes != FOOT {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(path)
+    }
+
     pub(super) fn cleanup(&mut self) -> Result<(), &'static str> {
         const CHANGED: &str =
             "Cleanup incomplete. Cannot verify the original runtime or session directory.";
@@ -143,14 +169,21 @@ impl Storage {
         if !removed && !unchanged(&dir, &self.directory) {
             return Err(CHANGED);
         }
-        if let Some(file) = &self.config {
-            let config = pinned(&self.directory).join("config");
-            if !already_removed(&config, file)
-                && (!unchanged(&config, file) || fs::remove_file(config).is_err())
-            {
-                return Err("Cleanup incomplete. Inspect the private Sway configuration.");
+        let mut failed = false;
+        for (name, slot) in [("config", &mut self.config), ("foot.ini", &mut self.foot)] {
+            if let Some(file) = slot {
+                let config = pinned(&self.directory).join(name);
+                if !already_removed(&config, file)
+                    && (!unchanged(&config, file) || fs::remove_file(config).is_err())
+                {
+                    failed = true;
+                } else {
+                    *slot = None;
+                }
             }
-            self.config = None;
+        }
+        if failed {
+            return Err("Cleanup incomplete. Inspect the private Sway and Foot configurations.");
         }
         if removed {
             return Ok(());

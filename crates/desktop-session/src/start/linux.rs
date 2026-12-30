@@ -1,7 +1,7 @@
 //! Linux ABI boundary for Unix IPC, synchronous signals and child lifetime.
 #![allow(unsafe_code)]
 
-use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
@@ -42,7 +42,9 @@ unsafe extern "C" {
     fn sigaddset(set: *mut Signals, signal: i32) -> i32;
     fn pthread_sigmask(how: i32, set: *const Signals, old: *mut Signals) -> i32;
     fn signal(number: i32, disposition: usize) -> usize;
-    fn sigwaitinfo(set: *const Signals, info: *mut std::ffi::c_void) -> i32;
+    fn signalfd(fd: i32, set: *const Signals, flags: i32) -> i32;
+    fn poll(fds: *mut PollFd, count: usize, timeout: i32) -> i32;
+    fn fcntl(fd: i32, op: i32, ...) -> i32;
     fn sigtimedwait(
         set: *const Signals,
         info: *mut std::ffi::c_void,
@@ -94,9 +96,15 @@ impl Signals {
         Self::event(number)
     }
 
-    pub(super) fn wait(&self) -> Result<(), &'static str> {
-        // SAFETY: the set stays blocked and live. No siginfo is requested.
-        Self::event(unsafe { sigwaitinfo(self, ptr::null_mut()) })
+    pub(super) fn descriptor(&self) -> io::Result<OwnedFd> {
+        const SFD_CLOEXEC: i32 = 0o2000000;
+        // SAFETY: valid blocked set. -1 creates a fresh descriptor.
+        let fd = unsafe { signalfd(-1, self, SFD_CLOEXEC) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: transfer sole ownership of the new descriptor.
+        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
     }
 
     fn event(number: i32) -> Result<(), &'static str> {
@@ -135,6 +143,50 @@ impl Signals {
         }
         command.spawn()
     }
+}
+
+#[repr(C)]
+struct PollFd {
+    fd: i32,
+    events: i16,
+    revents: i16,
+}
+
+// signalfd only wakes poll. Signals::check consumes pending signals before
+// the next child status check, including exits racing with the wait.
+pub(super) fn wait(signals: &OwnedFd, requests: &impl AsRawFd) -> io::Result<()> {
+    let mut fds = [signals.as_raw_fd(), requests.as_raw_fd()].map(|fd| PollFd {
+        fd,
+        events: 1,
+        revents: 0, // POLLIN
+    });
+    // SAFETY: the initialized pollfd array is writable for exactly two entries.
+    if unsafe { poll(fds.as_mut_ptr(), fds.len(), -1) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if fds.iter().any(|fd| fd.revents & !1 != 0) {
+        return Err(io::ErrorKind::BrokenPipe.into());
+    }
+    Ok(())
+}
+
+// Pass the verified connection itself to libwayland. A path replacement
+// between verification and exec cannot redirect this client.
+pub(super) fn wayland(command: &mut Command, stream: UnixStream) -> io::Result<()> {
+    const F_SETFD: i32 = 2;
+    stream.set_nonblocking(false)?;
+    command.env("WAYLAND_SOCKET", stream.as_raw_fd().to_string());
+    // SAFETY: the closure owns the stream. fcntl is async-signal-safe and
+    // changes only the child's copy of the descriptor after fork.
+    unsafe {
+        command.pre_exec(move || {
+            if fcntl(stream.as_raw_fd(), F_SETFD, 0i32) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    Ok(())
 }
 
 pub(super) fn connect_child(path: &Path, pid: u32, uid: u32) -> io::Result<UnixStream> {

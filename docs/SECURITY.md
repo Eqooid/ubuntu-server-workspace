@@ -2,7 +2,7 @@
 
 ## Current CLI
 
-Run as an ordinary user. The executable requests no elevation and performs no system configuration, logging, telemetry or shell execution. It opens no network connections or listeners. Help, version and argument errors launch no children.
+Run as an ordinary user. The executable requests no elevation and performs no system configuration, logging or telemetry. It opens no network connections or listeners. Help, version and argument errors launch no children.
 
 Only the documented help and version flags and the commands `check` and `start` are accepted. Invalid OS strings are rejected before lossy conversion for display. Diagnostics escape controls, quotes and non-ASCII characters to prevent terminal instructions or forged lines. The first rejected argument appears on stderr. Keep secrets out of arguments and never record credentials or complete environments in logs.
 
@@ -14,7 +14,7 @@ The check reports fixed diagnostic text. It opens no device streams, graphical s
 
 The [foreground controller](ARCHITECTURE.md#t07-foreground-session) trusts the Ubuntu system directories and the logged-in account. It opens the standard runtime directory with directory-only and no-follow flags, then verifies ownership and mode 0700 on the descriptor before locking. An alternate runtime path cannot select a different lock. Advisory locking cannot constrain arbitrary programs running as the same user.
 
-The launcher checks for a root-owned regular Sway executable without set-ID bits or group/other write access. It passes structured arguments and clears the environment. It supplies a fixed PATH and locale, the verified seat and runtime path, HOME when available and a new private SWAYSOCK path. Inherited display, socket, loader, backend, renderer and driver overrides are discarded. The launcher reports the failing stage and distinguishes nonzero exits from signal deaths. Raw Sway output goes to the null device to avoid retaining secrets, copying terminal controls or blocking on a diagnostics pipe.
+The launcher checks for a root-owned regular Sway executable without set-ID bits or group/other write access. It passes structured arguments and clears the environment. It supplies a fixed PATH and locale, the verified seat and runtime path, HOME when available and a new private SWAYSOCK path. Inherited display, socket, loader, backend, renderer and driver overrides are discarded. The launcher reports the failing stage and distinguishes nonzero exits from signal deaths. Sway stderr goes to the null device. The private request channel receives stdout in bounded datagrams and discards unrelated output without displaying or logging it.
 
 The launcher exclusively creates `desktop-session-<supervisor-pid>-<random>/config` under the locked runtime directory. The suffix avoids stale names after PID reuse. Creation and removal use open parent directories through procfs. Before unlinking, the controller checks device and inode against the open runtime directory, private directory and configuration. An absent name counts as removed only when the original descriptor shows zero links. Replacements and unexpected contents fail cleanup. The final name check and unlink are separate operations, so the logged-in account must remain trusted against concurrent tampering.
 
@@ -24,7 +24,13 @@ Unsafe Rust is denied except in `src/start/linux.rs`. The Linux wrapper covers n
 
 The supervisor restores default dispositions for the four tracked signals, including SIGCHLD to prevent inherited auto-reaping. The child unblocks those signals before exec. Only the supervisor waits for its direct child. A positive unreaped PID remains reserved until reaped. A wait error prevents signalling when ownership cannot be established. No PID file, process group, new session leader or resident helper is needed.
 
-T08 has no third-party crates. Review future dependencies for provenance, maintenance, vulnerabilities, enabled features and transitive exposure before approval.
+### T09 terminal boundary
+
+Sway's shell evaluates one fixed printenv command. No paths, environment contents or user arguments are interpolated. Only a single numbered Wayland basename from the private channel is accepted. The supervisor verifies the socket type, owner and kernel peer against the unreaped Sway child before passing the connected descriptor via `WAYLAND_SOCKET`. Only that descriptor is made inheritable for the client. Display and IPC names are supplied to the new shell for its own clients.
+
+Each request checks `/usr/bin/foot` for a root-owned regular executable without set-ID bits or group/other write access. The supervisor passes a private, exclusively created mode-0600 `foot.ini` as one argument after `--config`. It checks the open file identity and contents before reuse. Both configurations share the original directory safeguards. Foot receives the login home, user names when available, fixed PATH and locale and session-specific display variables. Foot selects the account shell. Its interactive startup files and commands run with the user's permissions. The controller receives no terminal input or shell output. Independently started programs remain outside supervisor ownership.
+
+T09 has no third-party crates. Review future dependencies for provenance, maintenance, vulnerabilities, enabled features and transitive exposure before approval.
 
 ## Controls required for later tasks
 

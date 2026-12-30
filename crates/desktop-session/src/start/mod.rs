@@ -1,13 +1,16 @@
 mod ipc;
 mod linux;
 mod runtime;
+mod terminal;
 
 #[cfg(test)]
 mod tests;
 
 use crate::readiness::{self, LocalSession, SWAY};
 use std::io::{self, Write};
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt;
+use std::os::unix::net::UnixDatagram;
 use std::path::Path;
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
@@ -52,10 +55,18 @@ fn start(out: &mut impl Write, err: &mut impl Write) -> Result<(), String> {
         return Err("Sway must be a trusted, unprivileged system executable.".into());
     }
     let storage = runtime::Storage::create(&path, local.uid)?;
+    if !terminal::available() {
+        let _ = writeln!(err, "{}", terminal::UNAVAILABLE);
+    }
     let mut session = Session::new(storage, &signals);
-    let result = session.supervise(local.uid, STARTUP, out, |config, socket| {
-        sway(&local, &path, config, socket)
-    });
+    let result = session.supervise(
+        local.uid,
+        STARTUP,
+        out,
+        err,
+        terminal::prepare,
+        |config, socket| sway(&local, &path, config, socket),
+    );
     session.finish(result, err)?;
     writeln!(out, "Desktop session ended.").map_err(|_| OUTPUT_ERROR.into())
 }
@@ -72,7 +83,6 @@ fn sway(local: &LocalSession, runtime: &Path, config: &Path, socket: &Path) -> C
         .env("XDG_RUNTIME_DIR", runtime)
         .env("XDG_SEAT", &local.seat)
         .env("SWAYSOCK", socket)
-        .stdout(Stdio::null())
         .stderr(Stdio::null());
     if let Some(home) = env::var_os("HOME") {
         command.env("HOME", home);
@@ -83,6 +93,7 @@ fn sway(local: &LocalSession, runtime: &Path, config: &Path, socket: &Path) -> C
 struct Session<'a> {
     storage: Option<runtime::Storage>,
     child: Option<Child>,
+    terminals: terminal::Terminals,
     signals: &'a linux::Signals,
 }
 
@@ -91,6 +102,7 @@ impl<'a> Session<'a> {
         Self {
             storage: Some(storage),
             child: None,
+            terminals: terminal::Terminals::default(),
             signals,
         }
     }
@@ -100,21 +112,36 @@ impl<'a> Session<'a> {
         uid: u32,
         timeout: Duration,
         out: &mut impl Write,
+        err: &mut impl Write,
+        mut terminal: impl FnMut(&mut runtime::Storage, &Path, &str) -> Result<Command, &'static str>,
         command: impl FnOnce(&Path, &Path) -> Command,
     ) -> Result<(), String> {
         self.signals.check()?;
         writeln!(out, "Starting desktop session...").map_err(|_| OUTPUT_ERROR)?;
-        let (config, socket) = self
+        let storage = self
             .storage
             .as_mut()
-            .ok_or("Session storage already released.")?
-            .prepare()?;
+            .ok_or("Session storage already released.")?;
+        let (config, socket) = storage.prepare()?;
         let mut command = command(&config, &socket);
+        // Sway's fixed printenv binding inherits stdout. The private socket
+        // pair preserves request boundaries without any filesystem listener.
+        let (requests, sender) =
+            UnixDatagram::pair().map_err(|_| "Cannot prepare terminal requests.")?;
+        requests
+            .set_nonblocking(true)
+            .map_err(|_| "Cannot prepare terminal requests.")?;
+        command.stdout(OwnedFd::from(sender));
+        let events = self
+            .signals
+            .descriptor()
+            .map_err(|_| "Cannot observe session signals.")?;
         self.signals.check()?;
         let deadline = Instant::now() + timeout;
         let child = self
             .child
             .insert(self.signals.spawn(&mut command).map_err(launch_error)?);
+        drop(command);
         if let Err(cause) = ipc::wait(child, &socket, uid, deadline, self.signals) {
             // Include only kernel status, never raw compositor diagnostics.
             return match child.try_wait() {
@@ -124,8 +151,7 @@ impl<'a> Session<'a> {
         }
         writeln!(out, "Desktop session ready.").map_err(|_| OUTPUT_ERROR)?;
         loop {
-            // SIGCHLD is blocked, so an exit between try_wait and sigwaitinfo
-            // stays pending. Stops and continuations also warrant a recheck.
+            self.signals.check()?;
             if let Some(status) = child
                 .try_wait()
                 .map_err(|_| "Cannot wait for Sway to exit.")?
@@ -135,16 +161,48 @@ impl<'a> Session<'a> {
                 }
                 return Err(format!("Sway exited abnormally ({status})."));
             }
-            self.signals.wait()?;
+            if self
+                .terminals
+                .reap(err)
+                .map_err(|_| "Cannot inspect Foot children.")?
+                && ipc::protect_exit(&socket, child.id(), uid, false).is_err()
+            {
+                let _ = writeln!(
+                    err,
+                    "Cannot restore direct exit. Repeat the exit shortcut to confirm."
+                );
+            }
+            let mut message = [0; 64];
+            match requests.recv(&mut message) {
+                Ok(n) => {
+                    if let Err(error) = self.terminals.request(
+                        &message[..n],
+                        |name| terminal(storage, &socket, name),
+                        &socket,
+                        child.id(),
+                        uid,
+                        self.signals,
+                    ) {
+                        let _ = writeln!(err, "{error}");
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    linux::wait(&events, &requests)
+                        .map_err(|_| "Cannot wait for session events.")?;
+                }
+                Err(_) => return Err("Cannot receive terminal requests.".into()),
+            }
         }
     }
 
     // Every startup and active-session outcome comes here. Only retire a
     // resource once. Keep the lock and files if reaping cannot be confirmed.
     fn finish(&mut self, result: Result<(), String>, err: &mut impl Write) -> Result<(), String> {
+        let terminals = self.terminals.shutdown();
         let stopped = self.child.as_mut().map_or(Ok(()), stop);
-        let cleanup = if stopped.is_ok()
-            || matches!(self.child.as_mut().map(Child::try_wait), Some(Ok(Some(_))))
+        let cleanup = if self.terminals.empty()
+            && (stopped.is_ok()
+                || matches!(self.child.as_mut().map(Child::try_wait), Some(Ok(Some(_)))))
         {
             self.child = None;
             self.storage
@@ -156,7 +214,7 @@ impl<'a> Session<'a> {
             )
         };
         let mut outcome = result;
-        for failure in [stopped, cleanup, self.signals.check()]
+        for failure in [terminals, stopped, cleanup, self.signals.check()]
             .into_iter()
             .filter_map(Result::err)
         {

@@ -590,3 +590,18 @@ See also Noble [XKB source packages](https://packages.ubuntu.com/en/source/noble
 and [Wayland protocol data](https://packages.ubuntu.com/noble/wayland-protocols).
 Some public endpoints timed out or required alternate Ubuntu locales. This review
 does not certify continuous link availability or future package availability.
+
+## T09 Foot on the physical host
+
+On 2026-12-30 the authorized read-only inspection found Sway 1.9-1build2 installed and Foot absent. Using existing Ubuntu 24.04 amd64 indexes, `apt-get -s --no-install-recommends install foot` proposed three new packages, zero upgrades and zero removals. No metadata refresh or installation occurred.
+
+| Candidate | Version | Archive bytes | Installed KiB |
+|---|---|---:|---:|
+| foot | 1.16.2-2ubuntu0.1 | 228,760 | 606 |
+| libfcft4t64 | 3.1.8-1.1build1 | 57,444 | 149 |
+| libutf8proc3 | 2.9.0-1build1 | 70,606 | 367 |
+| Total | | 356,810 | 1,122 |
+
+These are APT metadata sums, excluding filesystem overhead. The packages were absent from the archive cache. The transaction reuses the existing Wayland, Pixman, input, font and terminfo dependencies. It adds no X server, compositor, display manager or system service. Fontconfig matched DejaVu Sans Mono for the configured primary pattern. JetBrains Mono was absent.
+
+**Owner installation review.** Inspection of the three candidate archives in local WSL verified their SHA-256 values against the host's APT metadata. Foot's post-install script requests user-unit enablement of `foot-server.service` and `foot-server.socket` on a fresh install. Both are wanted by `graphical-session.target` and conditioned on `WAYLAND_DISPLAY` in the user manager. The script also registers Foot and footclient as terminal alternatives. No Foot units were present at inspection. Recheck the simulation, unit policy and alternative selections before authorizing installation. Verify actual enablement, activation and socket state afterwards. The project neither enables these units nor imports its display into the user manager. Use standalone Foot only.

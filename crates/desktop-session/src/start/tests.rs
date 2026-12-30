@@ -87,18 +87,23 @@ fn launch_uses_only_the_embedded_config_and_selected_environment() {
         0o700
     );
     let text = fs::read_to_string(&config).unwrap();
-    assert_eq!(
-        text.lines()
-            .filter(|line| !line.is_empty() && !line.starts_with('#'))
-            .collect::<Vec<_>>(),
-        [
-            "swaynag_command -",
-            "swaybg_command -",
-            "xwayland disable",
-            "bindsym Mod4+Shift+e exit",
-            "bindsym Control+Mod1+Shift+q exit"
-        ]
-    );
+    for line in [
+        "swaynag_command -",
+        "swaybg_command -",
+        "xwayland disable",
+        "bindsym --no-repeat Mod4+Return $terminal",
+        "bindsym --no-repeat Control+Mod1+t $terminal",
+        "bindsym Mod4+Shift+e exit",
+        "bindsym Control+Mod1+Shift+q exit",
+        "mode work {",
+        "mode confirm {",
+    ] {
+        assert!(text.lines().any(|s| s == line), "{line}");
+    }
+    assert!(!text.lines().any(|s| s.trim_start().starts_with("exec ")));
+    assert!(text.contains("set $terminal exec /usr/bin/printenv WAYLAND_DISPLAY"));
+    assert_eq!(text.matches("mode confirm;").count(), 2);
+    assert!(text.contains("bindsym Escape mode work;"));
     let command = sway(&local, path, &config, &socket);
     assert_eq!(command.get_program(), "/usr/bin/sway");
     assert_eq!(
@@ -117,6 +122,39 @@ fn launch_uses_only_the_embedded_config_and_selected_environment() {
         *k,
         "HOME" | "LANG" | "PATH" | "SWAYSOCK" | "XDG_SEAT" | "XDG_RUNTIME_DIR"
     )));
+    storage.cleanup().unwrap();
+}
+
+#[test]
+fn foot_config_is_lazy_private_and_rejects_edits_or_replacement() {
+    let PrivateDir(ref path, uid) = PrivateDir::new();
+    let mut storage = runtime::Storage::create(path, uid).unwrap();
+    let (config, _) = storage.prepare().unwrap();
+    let foot = config.with_file_name("foot.ini");
+    assert!(!foot.exists());
+    assert_eq!(storage.foot_config().unwrap(), foot);
+    assert_eq!(foot.metadata().unwrap().mode() & 0o777, 0o600);
+    let text = fs::read_to_string(&foot).unwrap();
+    for value in [
+        "background=171b20",
+        "foreground=d8dee5",
+        "selection-background=6096ba",
+        "alpha=1.0",
+        "pad=8x8",
+        "JetBrains Mono",
+        "monospace",
+        "spawn-terminal=none",
+    ] {
+        assert!(text.contains(value));
+    }
+    fs::write(&foot, text.replace("171b20", "abcdef")).unwrap();
+    assert!(storage.foot_config().is_err());
+    fs::remove_file(&foot).unwrap();
+    fs::write(&foot, &text).unwrap();
+    assert!(storage.foot_config().is_err());
+    assert!(storage.cleanup().is_err());
+    assert_eq!(fs::read_to_string(&foot).unwrap(), text);
+    fs::remove_file(foot).unwrap();
     storage.cleanup().unwrap();
 }
 
@@ -264,10 +302,17 @@ fn simulate(root: &Path, mode: &str, socket: &Path) {
     let mut request = [0; 14];
     stream.read_exact(&mut request).unwrap();
     assert_eq!(&request, b"i3-ipc\0\0\0\0\x08\0\0\0");
-    if mode != "residue" {
+    if !matches!(mode, "residue" | "windows") {
         fs::remove_file(socket).unwrap();
     }
-    stream.write_all(b"i3-ipc\x0d\0\0\0\x08\0\0\0").unwrap();
+    let body: &[u8] = if mode == "bad" {
+        b"[ \"invalid\" ]"
+    } else {
+        br#"[ "default", "work", "confirm" ]"#
+    };
+    let mut header = request;
+    header[6] = body.len() as u8;
+    stream.write_all(&header).unwrap();
     if mode == "ipc" || mode == "stall" {
         fs::write(root.join("phase"), "ipc").unwrap();
         thread::sleep(Duration::from_secs(10));
@@ -276,16 +321,16 @@ fn simulate(root: &Path, mode: &str, socket: &Path) {
     if mode == "ignore" {
         linux::test::ignore_term();
     }
-    let body = if mode == "bad" {
-        b"[ \"invalid\" ]"
-    } else {
-        b"[ \"default\" ]"
-    };
     stream.write_all(body).unwrap();
     // Read EOF before exiting so the supervisor has already validated the
     // entire response and checked liveness.
     assert_eq!(stream.read(&mut [0; 1]).unwrap(), 0);
     match mode {
+        "windows" => {
+            simulate_windows(root, &listener);
+            fs::remove_file(socket).unwrap();
+            process::exit(0);
+        }
         "normal" | "bad" | "cleanup" => process::exit(0),
         "nonzero" | "residue" => process::exit(7),
         "signal" => {
@@ -300,6 +345,83 @@ fn simulate(root: &Path, mode: &str, socket: &Path) {
             process::exit(95);
         }
     }
+}
+
+// Exercise the actual request channel, peer checks and mode commands. The
+// outer supervisor timeout and fake's watchdog bound even a missing accept.
+fn simulate_windows(root: &Path, ipc: &UnixListener) {
+    let path = root.join("wayland-7");
+    let wayland = UnixListener::bind(&path).unwrap();
+    let request = || {
+        assert!(
+            Command::new("/usr/bin/printenv")
+                .arg("WAYLAND_DISPLAY")
+                .env("WAYLAND_DISPLAY", "wayland-7")
+                .status()
+                .unwrap()
+                .success()
+        );
+        wayland.accept().unwrap().0
+    };
+    let mode = |expected: &[u8]| {
+        let (mut stream, _) = ipc.accept().unwrap();
+        let mut header = [0; 14];
+        stream.read_exact(&mut header).unwrap();
+        assert_eq!(&header[..6], b"i3-ipc");
+        assert_eq!(header[6] as usize, expected.len());
+        assert_eq!(&header[7..], &[0; 7]);
+        let mut command = vec![0; expected.len()];
+        stream.read_exact(&mut command).unwrap();
+        assert_eq!(command, expected);
+        let body = br#"[ { "success": true } ]"#;
+        header[6] = body.len() as u8;
+        stream.write_all(&header).unwrap();
+        stream.write_all(body).unwrap();
+    };
+    let ready = |i| {
+        let marker = root.join(format!("{i}"));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if let Some(pid) = fs::read_to_string(&marker)
+                .ok()
+                .and_then(|s| s.parse::<u32>().ok())
+            {
+                return (marker, PathBuf::from(format!("/proc/{pid}")));
+            }
+            assert!(Instant::now() < deadline);
+            pause(deadline);
+        }
+    };
+    drop(request());
+    mode(b"mode work");
+    mode(b"mode default"); // missing executable
+    let mut first = request();
+    mode(b"mode work");
+    let (a, _) = ready(2);
+    let mut second = request();
+    let (b, pid) = ready(3);
+    fs::remove_file(a).unwrap();
+    assert_eq!(first.read(&mut [0]).unwrap(), 0);
+    assert!(pid.exists());
+    fs::remove_file(b).unwrap();
+    assert_eq!(second.read(&mut [0]).unwrap(), 0);
+    mode(b"mode default");
+    let _last = request();
+    mode(b"mode work");
+    ready(4);
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn failed_launch_retry_independent_windows_reopen_and_owned_shutdown() {
+    let PrivateDir(ref root, _) = PrivateDir::new();
+    let mut sentinel = Guard(sleeper().spawn().unwrap());
+    run_case(root, "windows");
+    let marker = root.join("4");
+    let pid = fs::read_to_string(&marker).unwrap();
+    assert!(!Path::new(&format!("/proc/{pid}")).exists());
+    assert!(sentinel.0.try_wait().unwrap().is_none());
+    fs::remove_file(marker).unwrap();
 }
 
 fn supervise_case(root: &Path, mode: &str) {
@@ -317,37 +439,62 @@ fn supervise_case(root: &Path, mode: &str) {
     let mut out = Vec::new();
     let mut socket = PathBuf::new();
     let mut other = None;
-    let result = session.supervise(uid, timeout, &mut out, |config, ipc| {
-        assert!(config.exists());
-        socket = ipc.to_owned();
-        match mode {
-            "start" => linux::test::signal_self(),
-            "missing" => return Command::new(root.join("missing")),
-            "denied" => return Command::new(config),
-            "early" => return Command::new("/usr/bin/true"),
-            "stale" => {
-                drop(UnixListener::bind(ipc).unwrap());
-                return sleeper();
-            }
-            "link" | "foreign" => {
-                let path = if mode == "link" {
-                    root.join("other")
-                } else {
-                    ipc.to_owned()
-                };
-                other = Some(UnixListener::bind(&path).unwrap());
-                if mode == "link" {
-                    symlink(path, ipc).unwrap();
-                }
-                return sleeper();
-            }
-            _ => {}
+    let mut launches = 0;
+    let terminal = |storage: &mut runtime::Storage, _: &Path, name: &str| {
+        assert_eq!(mode, "windows");
+        assert_eq!(name, "wayland-7");
+        assert!(storage.foot_config().unwrap().is_file());
+        launches += 1;
+        if launches == 1 {
+            return Ok(Command::new(root.join("missing-foot")));
         }
-        let mut cmd = fixture(root, mode);
-        cmd.env("T08_SOCKET", ipc);
-        cmd
-    });
+        let mut cmd = fixture(root, "client");
+        cmd.env("INDEX", launches.to_string());
+        Ok(cmd)
+    };
+    let mut diagnostics = Vec::new();
+    let result = session.supervise(
+        uid,
+        timeout,
+        &mut out,
+        &mut diagnostics,
+        terminal,
+        |config, ipc| {
+            assert!(config.exists());
+            socket = ipc.to_owned();
+            match mode {
+                "start" => linux::test::signal_self(),
+                "missing" => return Command::new(root.join("missing")),
+                "denied" => return Command::new(config),
+                "early" => return Command::new("/usr/bin/true"),
+                "stale" => {
+                    drop(UnixListener::bind(ipc).unwrap());
+                    return sleeper();
+                }
+                "link" | "foreign" => {
+                    let path = if mode == "link" {
+                        root.join("other")
+                    } else {
+                        ipc.to_owned()
+                    };
+                    other = Some(UnixListener::bind(&path).unwrap());
+                    if mode == "link" {
+                        symlink(path, ipc).unwrap();
+                    }
+                    return sleeper();
+                }
+                _ => {}
+            }
+            let mut cmd = fixture(root, mode);
+            cmd.env("T08_SOCKET", ipc);
+            cmd
+        },
+    );
     let pid = session.child.as_ref().map(Child::id);
+    if mode == "windows" {
+        assert!(diagnostics.starts_with(b"Cannot start Foot."));
+        assert_eq!(diagnostics.iter().filter(|b| **b == b'\n').count(), 1);
+    }
     assert!(runtime::reserve(root, uid).is_err());
     let mut err = Vec::new();
     if mode == "cleanup" {
@@ -355,6 +502,8 @@ fn supervise_case(root: &Path, mode: &str) {
         linux::test::signal_self();
     }
     let outcome = session.finish(result.clone(), &mut err);
+    assert_eq!(launches, if mode == "windows" { 4 } else { 0 });
+    assert!(session.terminals.empty());
     if mode != "cleanup" {
         assert_eq!(outcome, result);
     }
@@ -368,7 +517,7 @@ fn supervise_case(root: &Path, mode: &str) {
     runtime::reserve(root, uid).unwrap();
     session.finish(Ok(()), &mut err).unwrap();
     let expected = match mode {
-        "normal" => None,
+        "normal" | "windows" => None,
         "nonzero" | "residue" => Some("exit status: 7"),
         "signal" => Some("signal: 15"),
         "bad" => Some("IPC readiness request failed"),
@@ -395,6 +544,7 @@ fn supervise_case(root: &Path, mode: &str) {
         matches!(
             mode,
             "normal"
+                | "windows"
                 | "nonzero"
                 | "residue"
                 | "signal"
@@ -483,7 +633,27 @@ fn run_case(root: &Path, mode: &str) {
 fn simulated_compositor() {
     if let Ok(mode) = env::var("T08_CASE") {
         let root = PathBuf::from(env::var_os("T08_ROOT").unwrap());
-        if let Some(socket) = env::var_os("T08_SOCKET") {
+        if mode == "client" {
+            let index = env::var("INDEX").unwrap();
+            assert!(matches!(index.as_str(), "2" | "3" | "4"));
+            let fd = env::var("WAYLAND_SOCKET").unwrap();
+            assert!(
+                fs::read_link(format!("/proc/self/fd/{fd}"))
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("socket:")
+            );
+            let ready = root.join(index);
+            File::create_new(&ready)
+                .unwrap()
+                .write_all(process::id().to_string().as_bytes())
+                .unwrap();
+            let until = Instant::now() + Duration::from_secs(5);
+            while ready.exists() {
+                assert!(Instant::now() < until);
+                pause(until);
+            }
+        } else if let Some(socket) = env::var_os("T08_SOCKET") {
             simulate(&root, &mode, Path::new(&socket));
         } else {
             supervise_case(&root, &mode);

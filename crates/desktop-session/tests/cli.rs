@@ -33,7 +33,9 @@ Usage: desktop-session [OPTIONS]
 Commands:
   check            Check local session readiness without starting graphics
   start            Run Sway in the foreground on the active local console
+                   Open Foot with Super+Enter or Ctrl+Alt+T
                    Exit with Super+Shift+E or Ctrl+Alt+Shift+Q
+                   With terminals open, repeat to confirm or Esc to cancel
 
 Options:
   -h, --help       Display help information
