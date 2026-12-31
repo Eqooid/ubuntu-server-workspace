@@ -1,8 +1,8 @@
 # Performance
 
-## Full desktop budgets — untested
+## Full desktop budgets
 
-The [approved specification §§13, 18.2 and 23](PROJECT_MASTER_SPECIFICATION.md) defines accounting, repeatable trials and release gates. T01 has no graphical session. All desktop targets remain unmeasured.
+The [approved specification §§13, 18.2 and 23](PROJECT_MASTER_SPECIFICATION.md) defines accounting, repeatable trials and release gates. See [T11 native qualification](#t11-native-qualification) for the physical measurements and remaining gaps.
 
 | Metric | Optimization goal | Review or hard requirement |
 |---|---|---|
@@ -270,7 +270,7 @@ The three short idle samples in session 2 recorded 0.00% at the 100 Hz process a
 
 ## T11 native qualification
 
-**UNVERIFIED · 2026-12-31.** Physical measurements follow the [native series procedure](BENCHMARKING.md#t11-native-series). Evidence from the development VM and WSL remains separate.
+**G5 UNVERIFIED · 2026-12-31.** Five independent physical trials passed the CPU and normal cleanup checks. Mean observed session PSS was 103.148 MiB. The ordinary account could not read four shared-service PSS counters, leaving complete RAM qualification open. Physical measurements follow the [native series procedure](BENCHMARKING.md#t11-native-series). Evidence from the development VM and WSL remains separate.
 
 The physical Ubuntu Server 24.04.5 LTS workstation ran Linux 6.8.0-155-generic, x86_64, Intel Core i5-10300H (four cores, eight logical CPUs), 7,806.79 MiB visible RAM and 4,194,300 KiB swap. AC was online with 89,910,312,960 bytes available at preparation. Sway 1.9-1build2, wlroots 0.17.1, Mesa 25.2.8 and Foot 1.16.2-2ubuntu0.1 were installed. The connected internal display used i915. A second GPU used nouveau. No display manager was installed. Existing SSH, logind, D-Bus, networking, scheduled maintenance and other services stayed enabled.
 
@@ -296,17 +296,72 @@ On the retry Sway answered the IPC readiness query in 1.419 s. The 300.000419 s 
 | A · Standalone Sway | Retry at `6a3acd6` recorded 300/300 valid intervals, 83.764 MiB mean and peak PSS, 91.434 MiB RSS and zero observed CPU ticks |
 | B · T09 supervisor and Sway | 300/300 valid, mean 84.666 MiB PSS, zero observed CPU ticks |
 | C · Current supervisor, Sway and Home | 300/300 valid, mean 89.146 MiB PSS, zero observed CPU ticks |
-| D1–D5 · Complete desktop with one Foot and its shell | 0 of 5 cycles attempted |
+| D1–D5 · Complete desktop with one Foot and its shell | Five independent trials, 1,500/1,500 valid intervals |
 
 At `f28cb7a` the B supervisor returned 0 after Sway closed IPC. Both cleanup checks passed. After C, the first terminal observation timed out because Sway reported the supervisor PID for both inherited Wayland connections. Independent inspection confirmed one focused Foot, its foreground Bash child without jobs, and Home. The verified session received normal confirmation and exit over its own IPC socket. The supervisor disappeared within 103 ms. Its original parent was no longer available to collect the status. Immediate and +60 s observations found no surviving owned processes or artifacts, a free reservation, the original foreground shell, working SSH and unchanged monitored services. This interrupted attempt supplies no complete desktop trial.
 
-| Acceptance check | Status | Evidence required |
-|---|---|---|
-| Additional mean idle RAM strictly below 300,000,000 bytes per trial | UNVERIFIED | Session PSS and matched positive attributable shared-service changes with adequate coverage |
-| Combined mean idle CPU strictly below 1% of one logical CPU per trial | UNVERIFIED | Elapsed time and attributable CPU ticks including children |
-| Five independent complete cycles | UNVERIFIED | Five valid 300-second windows after settling |
-| Inactive desktop and exit cleanup | UNVERIFIED | Zero survivors, reservations and artifacts immediately and after 60 seconds, with shell and service continuity |
-| Static rendering and GPU impact | UNVERIFIED | Frame activity and available DRM, engine and memory evidence |
-| G5 resources | UNVERIFIED | All applicable mandatory evidence reviewed on physical hardware |
+### Complete desktop trials
 
-The 150 MiB and 0.5% optimization targets, 250 MiB investigation threshold and separate three-second startup and shutdown targets remain unassessed. Compositor, Home and terminal readiness latency, peak memory, swap activity, observer cost and trends across cycles are unavailable. The development checks do not resolve these gaps. Keep qualification open without optimization or changes to the budgets.
+At `e6aa85e28c4b97d1be2b90bbc4f7f99c6c283e93` the driver identified Foot through the supervisor's direct children and checked the Wayland view separately. Native formatting, warning-denied Clippy, 84 locked Rust tests, 12 Python tests, Bash syntax and locked debug and release builds passed. Production sources and Cargo dependencies were unchanged. Hashes of the measured binaries matched the original inventory. The valid CLI, A, B and C windows were retained. Each D trial launched a fresh release supervisor from the original physical shell, verified Home, requested one disposable Foot with Bash, settled for 60 seconds and sampled for 300 seconds. No owner reaction time enters the reported latencies.
+
+All nine retained windows had 300 expected and 300 valid one-second intervals, zero invalid or missed intervals and zero delays over 100 ms. B and C lasted 300.000429 and 300.000440 s with maximum lateness 0.459 and 0.447 ms. B and C used 0.1288% and 0.1179% of system capacity. Observer CPU was 0.8700% and 0.9000% of one logical CPU with 2.832 and 2.895 MiB peak RSS respectively. The four earlier conditions and five D trials had no swap use or swap traffic.
+
+| Trial | Elapsed s | Max late ms | System busy % | Available MiB | Unavailable estimate MiB | Session mean and peak PSS MiB | RSS MiB | Desktop CPU % | VT scope % |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| D1 | 300.000509 | 0.534 | 0.14168 | 7177.26 | 629.53 | 103.220 | 132.297 | 0.000 | 0.95614 |
+| D2 | 300.000446 | 0.469 | 0.12752 | 7169.24 | 637.55 | 103.280 | 132.457 | 0.000 | 0.94801 |
+| D3 | 300.000437 | 0.452 | 0.11878 | 7162.37 | 644.42 | 103.207 | 132.344 | 0.000 | 0.94694 |
+| D4 | 300.000426 | 0.457 | 0.12419 | 7170.46 | 636.33 | 103.079 | 132.129 | 0.000 | 0.95510 |
+| D5 | 300.000426 | 0.455 | 0.12377 | 7169.65 | 637.14 | 102.953 | 131.891 | 0.000 | 0.95079 |
+
+| Mean PSS in MiB | Supervisor | Sway | Home | Foot | Bash | Observed session bytes |
+|---|---:|---:|---:|---:|---:|---:|
+| D1 | 0.686 | 87.764 | 3.530 | 8.731 | 2.509 | 108,233,728 |
+| D2 | 0.659 | 87.813 | 3.574 | 8.750 | 2.483 | 108,297,216 |
+| D3 | 0.662 | 87.790 | 3.534 | 8.724 | 2.497 | 108,220,416 |
+| D4 | 0.662 | 87.899 | 3.478 | 8.533 | 2.507 | 108,086,272 |
+| D5 | 0.693 | 87.793 | 3.485 | 8.506 | 2.476 | 107,954,176 |
+
+**Memory coverage.** Simultaneous PSS sums were constant within each trial. Across trials the minimum, median, mean, P95 and maximum were 102.953, 103.207, 103.148, 103.280 and 103.280 MiB. RSS is diagnostic and can repeat shared pages. Sway exceeded its 60 MiB goal but stayed below the 100 MiB review point. Home remained below 20 MiB. The observed session alone stayed below 150 MiB. Positive matched PSS changes for logind, udev, D-Bus and the user manager are unknown. All four denied rollup access throughout the reference and desktop windows. Approximate RSS for those services was 8.98, 8.05, 5.58 and 11.29 MiB during D. None was substituted for PSS or added to the totals. The complete 150 MiB target, 250 MiB investigation threshold and strict decimal byte limit cannot be decided.
+
+Estimated unavailable system RAM increased by 95.04–109.93 MiB relative to CLI. Cached memory rose from 1112.80 MiB in CLI to 1290.13–1291.80 MiB during D. Cache is partly reclaimable and overlaps other counters. At the delayed checks Shmem returned to 1,964 KiB every time. Available memory fluctuated, with no progressive rise in session PSS. The long gap from the original CLI and the additional running fwupd service limit system-wide attribution. Five cycles cannot exclude slower leaks.
+
+**CPU accounting.** The five PID and start-time identities were continuous in every trial. Each had zero net own and waited-child ticks at 100 Hz. Minimum, median, mean, P95 and maximum interval CPU were therefore all zero at this resolution. Sum tick deltas before dividing by tick frequency and actual monotonic wall time. Percentages use one logical CPU, except system busy which uses all eight CPUs. No observer cost was subtracted. The selected background processes consumed 0.0500%, 0%, 0.0067%, 0% and 0% of one CPU respectively. This sample excludes unrelated processes outside the selected roles.
+
+The automated D4 CPU screen returned UNVERIFIED because two system task stat reads failed at slot 52. All five desktop counters were present at every slot. Independent review also checked the local login scope's cumulative cgroup CPU, which includes the observer, shell, coordinator and short-lived descendants. D4 charged 2,865,292 microseconds in 300,000,426,777 nanoseconds. Even the entire scope used less than 1% of one CPU. The same unrounded check passed for every trial. This supports PASS for the desktop CPU gate under the observed process ownership boundary. Work escaping the scope would require separate attribution.
+
+### Latency, cleanup and overhead
+
+Times are milliseconds. IPC and focused Home run from invocation. Foot runs from the binding-equivalent request to a focused window with an idle foreground shell. Cleanup runs from confirmed exit to supervisor termination. Shell return is the conservative boot-clock upper bound including driver return. These are observable readiness proxies. Scanout and prompt appearance were not timed.
+
+| Trial | IPC | Home | Foot | Cleanup | Shell ≤ | Observer CPU % | Peak RSS MiB | Observer extra ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| D1 | 1459.99 | 1515.20 | 55.48 | 76.91 | 91.32 | 0.9600 | 3.000 | 11.66 |
+| D2 | 1455.86 | 1511.61 | 38.34 | 102.72 | 124.27 | 0.9533 | 3.016 | 11.49 |
+| D3 | 1446.51 | 1502.97 | 51.67 | 76.88 | 90.17 | 0.9500 | 3.000 | 11.77 |
+| D4 | 1460.64 | 1517.10 | 83.70 | 77.11 | 98.07 | 0.9600 | 3.016 | 11.33 |
+| D5 | 1452.32 | 1508.23 | 64.04 | 77.23 | 104.17 | 0.9533 | 2.992 | 11.65 |
+| Minimum | 1446.51 | 1502.97 | 38.34 | 76.88 | 90.17 | | | |
+| Median | 1455.86 | 1511.61 | 55.48 | 77.11 | 98.07 | | | |
+| Mean | 1455.06 | 1511.02 | 58.65 | 82.17 | 101.60 | | | |
+| Maximum | 1460.64 | 1517.10 | 83.70 | 102.72 | 124.27 | | | |
+
+The observer duration includes the last scheduled reads. The extra time is the difference from the system window. Its CPU exceeded the 0.5% development goal on every trial. Peak RSS stayed below 16 MiB and no observer survived. Startup and shutdown showed no progressive increase. All five supervisors exited with status 0 after the Sway IPC connection closed. All ten immediate and delayed checks found the original shell PID, start time, foreground group, TTY and terminal settings intact, a free reservation and no surviving measured identities, desktop processes, project paths or sockets. SSH remained connected and all 21 original services retained state, activation timestamps and restart counts. The later checks were at least 60 seconds after the initial checks. These observations cover normal exit only.
+
+**GPU.** All D boundaries reported 1920×1080 at 120.002 Hz, scale 1. Sway mapped EGL and GLES libraries and exposed i915 clients. The exact backend was not logged. Across five unique DRM client IDs, summed resident system-region counters stayed at 64,796 KiB, including 33,792 KiB reported shared. Aliased buffers across clients prevent interpreting the sum as unique physical memory. No GPU bytes were added to PSS. Render, copy, video and enhancement engine counters showed no increase. Intel RC6 residency increased about 298.2 s per 300.2 s boundary window. The nouveau device's suspended time advanced across each window. Dedicated VRAM and per-application frame requests were unavailable. The observations show no sustained measured engine work.
+
+The 140 files in the private final manifest passed SHA-256 checks. Independent reduction verified raw sample indices, CPU counters, PSS totals, timestamps and cleanup records. Prior sealed attempts and the separate SSH and audit records remain outside Git.
+
+| Acceptance check | Status | Evidence |
+|---|---|---|
+| Additional mean idle RAM strictly below 300,000,000 bytes per trial | UNVERIFIED | Session PSS measured, matched shared-service PSS inaccessible |
+| Combined mean idle CPU strictly below 1% of one logical CPU per trial | PASS | Zero measured session ticks and every full scope below 1% |
+| Five independent complete cycles | PASS | Five valid 300-second windows after settling |
+| Inactive desktop and normal exit cleanup | PASS | Ten clean observations and preserved shell, SSH and monitored services |
+| Startup and shutdown optimization targets | PASS | All measured proxies within three seconds |
+| Desktop CPU optimization target | PASS | All measured desktop rates ≤0.5% at tick resolution |
+| Static rendering and dedicated GPU memory | UNVERIFIED | No engine counter growth, missing frame counts and dedicated VRAM |
+| Observer CPU development goal | FAIL | 0.9500–0.9600% during D, above 0.5% |
+| G5 resources | UNVERIFIED | Missing shared-service PSS prevents full RAM qualification |
+
+Keep G5 open pending adequate matched service accounting. No desktop hard-limit breach was observed. No thresholds, application behavior or release scope changed.
