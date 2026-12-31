@@ -2,7 +2,7 @@
 
 ## Full desktop budgets
 
-The [approved specification §§13, 18.2 and 23](PROJECT_MASTER_SPECIFICATION.md) defines accounting, repeatable trials and release gates. See [T11 native qualification](#t11-native-qualification) for the physical measurements and remaining gaps.
+The [master specification §§13, 18.2 and 23](PROJECT_MASTER_SPECIFICATION.md#13-performance-budget) defines accounting, repeatable trials and release gates. The table and measurements below concern **0.1.0**. See [T11 native qualification](#t11-native-qualification) for the physical measurements and remaining gaps. For **0.2.0** use the [proposed development targets](PROJECT_MASTER_SPECIFICATION.md#132-proposed-020-targets) with the same hard limits. Formal repeated qualification belongs to T21.
 
 | Metric | Optimization goal | Review or hard requirement |
 |---|---|---|

@@ -1,10 +1,10 @@
 # Ubuntu Server Workspace v0.1.0 — Developer Preview
 
-**Draft for independent review · T12 · 2026-12-31.** This local amd64 package brings manual Sway startup, Workspace Home and standalone Foot terminals to Ubuntu Server 24.04 LTS. See [installation, controls and removal](INSTALLATION.md) and the [changelog](../CHANGELOG.md). No public artifact, production certification or release waiver is proposed.
+**T12 closed with conditions · 2026-12-31.** The owner verified Debian package installation on the existing native Ubuntu Server 24.04 LTS amd64 workstation and accepted the Developer Preview for private local use. Public release remains on hold. This decision grants no production certification or release waiver. See [the owner disposition](PROJECT_MASTER_SPECIFICATION.md#201-developer-preview-closure), [installation, controls and removal](INSTALLATION.md) and the [changelog](../CHANGELOG.md).
 
 ## Readiness
 
-[Specification §23.2](PROJECT_MASTER_SPECIFICATION.md#232-v010-release-gates--p-verification-of-established-requirements) applies unchanged. The hardware reference is the [native Intel i915 laptop](PERFORMANCE.md#t11-native-qualification), one internal 1920×1080 output at scale 1. Earlier results concern source builds. No desktop session or physical performance trial was run in T12.
+[Specification §23.2](PROJECT_MASTER_SPECIFICATION.md#232-v010-release-gates--p-verification-of-established-requirements) applies unchanged. The hardware reference is the [native Intel i915 laptop](PERFORMANCE.md#t11-native-qualification), one internal 1920×1080 output at scale 1. The original T12 package checks included no desktop session or physical performance trial. T11 measured source builds. The subsequent owner installation report does not establish clean-server behavior.
 
 | Gate | Status | Evidence and gaps |
 |---|---|---|
@@ -14,7 +14,7 @@
 | G4 Recovery | UNVERIFIED | [T08](DEVELOPMENT.md#t08-shutdown-and-recovery) normal exit and controlled TERM, automated failure cases and T11 normal cleanup pass. Physical startup interruption, crash, timeout, escalation, supervisor loss and exceptional workload continuity remain open. |
 | G5 Resources | UNVERIFIED | [T11](PERFORMANCE.md#t11-native-qualification) recorded five valid complete trials. Four shared-service PSS counters were inaccessible. Dedicated VRAM and static frame requests remain open. |
 | G6 Visual quality | UNVERIFIED | [T10](DEVELOPMENT.md#t10-workspace-home) static design review, layout, contrast and keyboard fixtures pass. Independent physical review of both themes, scaling, focus, pointer, exit paths and redraws remains pending. Accessibility limitations persist. |
-| G7 Release integrity | UNVERIFIED | Build, tests, package inspection, simulations and isolated dpkg checks pass. Clean-server APT and installed-session smoke tests, independent review, licensing and publication approval remain open. |
+| G7 Release integrity | UNVERIFIED | Build, tests, package inspection, simulations, isolated dpkg checks and existing-workstation installation passed. Clean-server APT, installed Home process path, installed session exit status, independent release review, licensing and redistribution approval remain open. |
 
 [T11 measurements](PERFORMANCE.md#complete-desktop-trials) averaged 103.148 MiB observed session PSS. The required total includes positive attributable shared-service changes and must be strictly below 300,000,000 bytes per trial. Combined CPU passed the strict 1% of one logical CPU limit. Normal cleanup passed immediately and at +60 s. **FAIL** for the separate observer CPU development goal, 0.9500–0.9600% versus 0.5%. No threshold changed. Retain [NV01 conditions](SWAY_EXPERIMENT.md#nv01--native-linux-hardware-qualification), including firmware, baseline and storage gaps, software fallback and broader workload health. Preserve all prior attempts and visibility limits.
 
@@ -69,6 +69,6 @@ In Ubuntu 24.04 WSL, ordinary-user dpkg with a disposable root, separate log, de
 After independent review and separate authorization, use a disposable Ubuntu Server 24.04 amd64 system with a real local seat and recovery access.
 
 1. Record CLI boot, access, services, package marks, file ownership and available space. Follow the [user guide](INSTALLATION.md) with recommendations disabled. Compare the transaction and user units, verify `dpkg -V ubuntu-server-workspace` and inspect the three DejaVu files under `/usr/share/fonts/truetype/dejavu/`.
-2. Reboot to CLI, check headless help and SSH rejection, then test offline local check and startup. Confirm the installed Home path, typing in Foot, Home return, exit, original TTY, independent service health and zero owned residue immediately and at +60 s.
+2. Reboot to CLI, check headless help and SSH rejection, then test offline local check and startup. Verify the running Home child resolves to `/usr/lib/ubuntu-server-workspace/workspace-home`. Confirm typing in Foot, Home return and orderly exit. Record `echo "$?"` immediately in the invoking shell and expect 0. Check the original TTY, independent service health and zero owned residue immediately and at +60 s.
 3. With sessions closed test upgrade using a reviewed higher version when available. Verify removal and purge separately. Check personal files, independently installed applications, boot and access again. Review unused dependencies individually.
-4. Keep unresolved physical and licensing conditions open. Await owner disposition before merge, tagging or publication.
+4. Keep unresolved physical and licensing conditions open. Tagging and publication require separate owner approval.

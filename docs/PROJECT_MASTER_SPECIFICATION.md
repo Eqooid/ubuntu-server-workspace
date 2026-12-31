@@ -1,9 +1,15 @@
 # Ubuntu Server Workspace · Lightweight Linux Desktop Environment
-## Project Master Specification v1.0
 
-**Approved · 2026-12-26 · Product milestone v0.1.0 · T01 approved for implementation**
+## Project Master Specification v1.1
 
-The first release succeeds when an ordinary user can boot Ubuntu Server to a shell, deliberately enter a small Wayland session, use a terminal and one native Rust component, then leave the session cleanly. The host must remain useful without the desktop installed or running.
+**2026-12-31 · Owner-approved planning scope · Independent review pending**
+
+| Application | Disposition |
+|---|---|
+| 0.1.0 Developer Preview | [T01–T12 closed with conditions](#201-developer-preview-closure). Private local use accepted. Public release on hold. |
+| 0.2.0 — Desktop Shell Experience | [Shell requirements](#24-desktop-shell-experience) and [T13–T22 roadmap](#202-planned-milestones-for-020) approved for planning only. No implementation authorized. |
+
+Ubuntu Server remains a CLI-first host. The preview lets an ordinary user start a small Wayland session, use a terminal and a native Rust window, then return to the shell. The next version aims to make this a practical lightweight desktop with a distinct identity, application discovery, window management and essential navigation by keyboard and mouse. The host must remain useful without the desktop installed or running.
 
 ### Authority and change control
 
@@ -13,12 +19,12 @@ This document consolidates the original project brief, the three-page Bab-01-Des
 |---|---|
 | A | Established user requirement or explicitly endorsed direction. Remains binding during planning. |
 | P | Historical proposal marker. D1–D6 define what was approved. Candidates still require qualification. |
-| F | Future capability. Inclusion records intent only. It authorizes no implementation or dependencies in v0.1.0. |
+| F | Non-binding future direction, outside both application versions. No implementation or dependencies authorized. |
 | Open | Decision deliberately left to a later review with evidence. |
 
-A heading's mark applies to its contents unless a narrower mark appears. D3 ratifies the complete visual system. Original proposal labels preserve decision history. Desktop targets remain unmeasured and no technical candidate has passed qualification.
+A heading's mark applies to its contents unless a narrower mark appears. This is the canonical requirements document. “First release” and “initial” in the v1.0 decisions refer to 0.1.0. Read [architecture](ARCHITECTURE.md) for implemented behavior and [release evidence](RELEASE.md) for qualification. Earlier proposals and milestone checklists describe their own stage.
 
-After approval this version governs task prompts, implementation reviews and release decisions. Preserve stable requirement IDs. Record any change with date, rationale, affected IDs, resource and security impact, tests and owner decision. Update this document before expanding scope. Conflicts go to the owner. A task prompt cannot silently override this baseline.
+Preserve stable requirement IDs. Record any change with date, rationale, affected IDs, resource and security impact, tests and owner decision. Update this document before expanding scope. Conflicts go to the owner. A task prompt cannot silently override this baseline.
 
 ### Approval register
 
@@ -31,7 +37,9 @@ After approval this version governs task prompts, implementation reviews and rel
 | D5 | Adopt the privilege, engineering, task and review rules in §§14, 17–20. | Workflow and quality bar |
 | D6 | Adopt the scope exclusions and future boundaries in §§9–12 and 21. | Keeps managers, integrations and profiles out of v0.1.0 |
 
-Approval fixes the planning baseline. The owner separately authorized T01, including T01-D1 through T01-D10. This specification alone authorizes no commands, installation, repository creation or host changes.
+The [v1.0 baseline at T12](https://github.com/Eqooid/ubuntu-server-workspace/blob/cadada89af9308b5a2ce549646a1e81ccc9aa82f/docs/PROJECT_MASTER_SPECIFICATION.md) preserves D1–D6 and the original T01 authorization including T01-D1 through T01-D10. This specification alone authorizes no commands, installation, repository creation or host changes.
+
+**v1.1 change record.** The owner closed T12 conditionally and approved planning for a usable shell. For 0.2.0 only, §24 extends FR-05–10 and supersedes FR-07's single-window limit, mandatory Home startup and §21's panel and launcher exclusions. §§15–16 refine D3. §13 revises development targets under D4 while retaining the release limits. §§19–20 update D5 sequencing. Extra surfaces, local entry parsing and new child lifetimes require bounded resources, launch validation and recovery tests. §23 maps the evidence due before release.
 
 ## 1. Vision and objectives · A
 
@@ -43,6 +51,8 @@ Build a lightweight, modular native Linux environment for machines whose primary
 4. Keep operation offline and local by default, with no mandatory telemetry, cloud account or AI.
 5. Make the system understandable to maintainers through explicit process ownership, small modules and reproducible measurements.
 6. Allow future operators to inspect remote machines from one console without installing this desktop on every host.
+
+For 0.2.0 keep native Rust project interfaces, Wayland-first graphics, explicit ordinary-user startup, low idle CPU and memory, predictable shutdown and recovery, offline installed operation and a simple Debian install and upgrade path. Building a Linux distribution, requiring remote services or running a permanent desktop daemon is outside scope.
 
 ## 2. Target users and workflows · A / F
 
@@ -71,6 +81,8 @@ The project assumes a technically competent local operator. Multi-tenant adminis
 
 ## 4. Functional requirements
 
+FR-01–12 define the first release. Carry them forward with the version-specific changes in [FR-13–20](#24-desktop-shell-experience). The [CLI contract](../README.md#runtime-readiness) now fixes commands, streams and exit statuses.
+
 | ID | Requirement | Status |
 |---|---|---|
 | FR-01 | Preserve CLI boot. Never auto-start a graphical login, change the default boot target or require a display manager. | A |
@@ -86,7 +98,7 @@ The project assumes a technically competent local operator. Multi-tenant adminis
 | FR-11 | Keep another TTY and previously configured SSH usable. No network is required to start, operate or exit. | A |
 | FR-12 | Document installation prerequisites, startup, controls, exit, failure recovery, measured resource cost and removal. | A |
 
-**P · Observable outcomes.** Help, version, successful checks and orderly exit return success. Invalid input, failed checks, failed launch, unexpected compositor death and incomplete cleanup return a nonzero result with concise diagnostics on the error stream. Distinguish the original cause from cleanup failures. Exact numeric codes and flag spellings remain open until task review. No automatic package repair.
+**Observable outcomes.** Help, version, successful checks and orderly exit return success. Invalid input, failed checks, failed session launch, unexpected compositor death and incomplete cleanup return a nonzero result with concise diagnostics on the error stream. Distinguish the original cause from cleanup failures. No automatic package repair.
 
 ## 5. Non-functional requirements · A
 
@@ -110,12 +122,12 @@ The project assumes a technically competent local operator. Multi-tenant adminis
 | Session controller | Check readiness, coordinate child lifetimes, report result | Owns only this invocation's resources |
 | Linux adapters | Inspect runtime, seat and capability state, supervise processes | Isolate OS-specific behavior and error translation |
 | Existing compositor | Manage windows, input, focus, workspaces and output | Separate process using project configuration |
-| Wayland clients | Terminal and one Rust surface | Consume compositor events, never manage device permissions |
+| Wayland clients | Standalone terminals and Home, plus the planned shell in 0.2.0 | Consume compositor events, never manage device permissions |
 | Future management modules | Inventory, application actions, remote operations | Independent of rendering and session lifetime |
 
 Wayland carries client surfaces and input events. The compositor uses the Linux graphics and input stack. The Rust client draws its own content. The project does not implement a compositor, input driver or display server in the first release.
 
-### Session lifecycle · P
+### Session lifecycle · First release
 
 1. **Idle.** The invoking shell owns the terminal. No project desktop process is resident.
 2. **Checking.** Validate FR-04 as the current user. Reserve a per-user session identity atomically. A second start must fail without disturbing the first.
@@ -125,7 +137,7 @@ Wayland carries client surfaces and input events. The compositor uses the Linux 
 6. **Recovering.** On partial startup, interruption or crash, run the same repeatable cleanup. Release owned runtime files, restore terminal state and report unresolved resources. Never delete another session's socket or kill by executable name.
 7. **Returned.** Restore the original shell, release the session reservation and exit with the appropriate result. A stale reservation may be reclaimed only after ownership and liveness checks.
 
-**Open.** At T05–T08 qualify process grouping, compositor readiness, deadlines and supervisor death behavior. An uncatchable kill cannot invoke cleanup inside the killed process. Test external containment or document the recovery path. Do not promise automatic cleanup on power loss.
+See [T07–T10](ARCHITECTURE.md#t07-foreground-session) for peer verification, deadlines, direct-child supervision and reservation release. An uncatchable kill cannot invoke cleanup inside the killed process. Preserve [manual recovery](../README.md#shutdown-and-recovery). Do not promise automatic cleanup on power loss.
 
 ## 7. CLI, TUI and GUI boundaries
 
@@ -145,16 +157,16 @@ Wayland carries client surfaces and input events. The compositor uses the Linux 
 | Primary language and build | Rust, Cargo workspace, Linux-native interfaces | A |
 | Toolchain | Stable Rust supporting edition 2024, track minimum supported version and lock application dependencies | P |
 | Display | Wayland with an existing compositor | A |
-| First candidates | Minimal Sway and Foot | P |
+| Preview stack | Minimal Sway and standalone Foot, retained for 0.2.0 | A |
 | Alternatives | Weston for backend diagnosis, labwc if floating windows or compatibility justify it | Open |
-| Native Rust surface | Evaluate Smithay Client Toolkit and tiny-skia with a separate local text shaping and rendering solution | P |
+| Native Rust surface | [Workspace Home stack](DEPENDENCY_REVIEW.md#t10-workspace-home). Evaluate reuse for the shell under FR-13. | A / P for reuse |
 | Custom compositor | Smithay only after a separate feasibility review | F |
 | Data | No database. Start with minimal project-owned configuration and ephemeral session state | A / P for storage details |
 | Excluded core | GNOME or KDE dependency, Electron, embedded web runtime, mandatory containers, AI and network services | A |
 
 **P · Dependency review.** Prefer the standard library and existing host facilities when sufficient. Record purpose, alternatives, source, license, maintenance, security exposure, build cost, transitive packages, runtime memory and removal path. Separate build tools from runtime requirements. Audit default features. Keep graphical dependencies outside the T01 build and later headless execution paths. A local build may require fetching packages during provisioning. Installed runtime must work disconnected.
 
-T04 compares compatibility, keyboard behavior, text quality, scaling, accessibility, idle cost, failure recovery and licensing. T05 proves the leading compositor on the VM. A toolkit that cannot provide essential text or accessibility behavior needs a documented alternative before adoption. No simultaneous support commitment for competing compositors.
+[T04](DEPENDENCY_REVIEW.md) compared compatibility, keyboard behavior, text quality, scaling, accessibility, idle cost, failure recovery and licensing. [T05 and NV01](SWAY_EXPERIMENT.md) distinguish the archived VM experiment from conditional physical evidence. A toolkit that cannot provide essential text or accessibility behavior needs a documented alternative before adoption. No simultaneous support commitment for competing compositors.
 
 ## 9. Application and Dependency Manager · F
 
@@ -215,9 +227,11 @@ Future profiles may choose visible tools, refresh policies and optional service 
 
 ## 13. Performance budget
 
-The original project envelope and more ambitious design targets serve different purposes. All numbers below are unmeasured.
+### 13.1 Release limits and accounting
 
-| Metric | Established requirement | Proposed target or review point |
+Apply the hard requirements to each valid trial under §18.2. Optimization goals and review points prompt investigation. They cannot grant a pass or change a limit. [T11 evidence](PERFORMANCE.md#t11-native-qualification) applies only to 0.1.0.
+
+| Metric | Established requirement | 0.1.0 goals and review points |
 |---|---|---|
 | Inactive desktop | Zero project desktop processes, polling and graphical overhead | Verify after every cycle |
 | Complete additional idle RAM | Strictly below 300,000,000 bytes, approximately 286.10 MiB | Aim ≤150 MiB. Review above 250 MiB |
@@ -227,11 +241,39 @@ The original project envelope and more ambitious design targets serve different 
 | GPU | Minimal idle impact | At one 1080p display aim ≤128 MiB additional dedicated VRAM, review above 256 MiB if measurable |
 | Rendering | No needless continuous redraws | Zero application-requested frames while static after settling |
 
-**P · Accounting.** Count controller, compositor, Rust client, one idle terminal and attributable helpers together. Use aggregate proportional set size (PSS) of the session plus positive PSS changes in attributable shared services relative to the installed CLI baseline. Avoid counting the same process twice. Report system memory change separately and investigate unexplained increases. Do not use rounded MiB to decide the decimal byte limit. Report unavailable counters as unavailable. Shared GPU memory must not be counted twice.
+**Accounting.** Count the supervisor, compositor, required Rust surfaces, one idle Foot with its shell and attributable helpers together. Use aggregate proportional set size (PSS) of the session plus positive PSS changes in attributable shared services relative to the installed CLI baseline. Avoid counting the same process twice. Report system memory change separately and investigate unexplained increases. Do not use rounded MiB to decide the decimal byte limit. Report unavailable counters as unavailable. Shared GPU memory must not be counted twice.
 
 Calculate CPU as 100 × combined user and system CPU seconds divided by wall seconds, including short-lived children. Do not divide by processor count. Report compositor and display activity separately from application redraw requests. System cursors or unrelated clients may generate frames.
 
-**P · Diagnostic allocations.** Compositor 60 MiB target, 100 MiB review. Future shell and panel 60/100 MiB, TUI 20/40 MiB, additional management app 60/100 MiB. These are investigation thresholds, never allowances to exceed the combined first-release limit. Future apps are excluded from the minimal-session benchmark and measured separately.
+**Historical v1.0 diagnostic allocations.** Compositor 60 MiB target, 100 MiB review. Future shell and panel 60/100 MiB, TUI 20/40 MiB, additional management app 60/100 MiB. Measure future apps separately.
+
+### 13.2 Proposed 0.2.0 targets
+
+These replace earlier component and timing goals for shell development. Retain the 250 MiB RAM review point and the dedicated VRAM goal and review point in §13.1.
+
+| Component | Investigate above this idle PSS |
+|---|---:|
+| Rust supervisor | 1 MiB |
+| Sway | 100 MiB |
+| Workspace Shell | 15 MiB |
+| Static wallpaper, attributable share | 12 MiB |
+| Workspace Home when open | 8 MiB |
+| Foot and Bash together | 15 MiB |
+
+Attribute wallpaper by a matched comparison against the solid fallback. If already included in shell or compositor PSS, report its share separately without adding it again. Component figures are diagnostic and cannot be summed into a release allowance.
+
+| Development condition | Optimization goal |
+|---|---:|
+| Desktop with shell and wallpaper, no applications | ≤130 MiB |
+| Same desktop with one idle terminal | ≤150 MiB |
+| Same desktop with Home and one idle terminal | ≤170 MiB |
+| Combined idle CPU, one logical CPU | ≤0.5% |
+| Startup to usable shell | ≤2.5 s |
+| Confirmed exit to restored CLI and cleanup | ≤1 s |
+
+The minimal complete session includes the active shell, panel, indicators, default wallpaper, one idle terminal and all other required components. Include Home whenever required or running. Measure the Home-open case separately once Home becomes optional. Apply §13.1 accounting throughout. A bare panel or a missing wallpaper cannot stand in for the default session.
+
+At T21 record matched service PSS including logind, udev, D-Bus and the user manager. Report observer CPU and peak RSS separately, retain overhead in system totals and investigate interference or a missed observer goal. Record renderer, dedicated VRAM, shared buffers, GPU activity and application frame requests independently. Missing counters stay unknown, never zero. Incomplete mandatory accounting keeps G5 open.
 
 ## 14. Security and privilege management · A principles, P controls
 
@@ -252,11 +294,11 @@ No lock-screen security claim until a real locker has been integrated and tested
 
 ## 15. Approved visual identity and detailed design system
 
-**A.** Minimal Industrial. Graphite & Steel Blue. Dark by default with a light counterpart. Inter for UI, JetBrains Mono for technical text. Compact, keyboard-first, monochrome outline icons, restrained accents, local assets and functional hierarchy.
+**A.** Minimal Industrial with Graphite & Steel Blue. Dark by default with a light counterpart. Keep the interface professional, calm and technical. Reserve Retro Cyber Pixel Art for the static desktop background (§15.7). Use compact keyboard-first controls, monochrome outline icons, restrained accents, local assets and functional hierarchy. All project application text and repository documentation must be in English.
 
 **P · D3.** The following tables are the consolidated design token reference. Values apply to project-controlled surfaces. Let native decorations, terminal preferences and accessibility settings take precedence when appropriate. Components consume semantic roles. Palette ramps are references for maintainers.
 
-### 15.1 Complete palette
+### 15.1 Reference palette ramps
 
 | Ramp | Ordered stops and HEX values |
 |---|---|
@@ -269,7 +311,27 @@ No lock-screen security claim until a real locker has been integrated and tested
 
 ### 15.2 Semantic tokens
 
-Grouped roles share values but keep independent meanings.
+**Approved initial 0.2.0 dark tokens.** These values supersede the corresponding dark defaults below for new shell work. Keep the light counterpart, unmapped roles and accessibility requirements. Use Steel Blue for accents, with the separate focus color for keyboard navigation. A subtle border cannot be the only control boundary when its contrast is insufficient.
+
+| Role | Value | Use |
+|---|---|---|
+| Background | `#171B20` | Desktop fallback and window background |
+| Panel | `#1D2329` | Top panel |
+| Surface | `#222930` | Menus, dialogs and toolbars |
+| Hover | `#2B3540` | Pointer hover |
+| Border | `#35414D` | Subtle dividers |
+| Primary text | `#E6EBEF` | Main labels |
+| Secondary text | `#A6B2BE` | Supporting information |
+| Steel Blue | `#6096BA` | Selected and active accents |
+| Focus indicator | `#91BFE5` | Focus ring |
+| Muted Cyan | `#63B8CC` | Informational accents |
+| Success | `#79B894` | Confirmed success |
+| Warning | `#D4AB68` | Attention required |
+| Danger | `#D97979` | Errors and destructive actions |
+
+Test each adjacent pair under §15.6. Adjust individual combinations for readability, record the changes and retain non-color cues. Do not assume white text works on the new accent.
+
+**D3 reference for 0.1.0 and inherited roles.** Grouped roles share values but keep independent meanings.
 
 | Role | Dark | Light |
 |---|---|---|
@@ -322,22 +384,22 @@ All sizes are logical pixels at 100% scale. Values are size / line height / weig
 | Technical small, technical | 12/18/400, 13/20/400 |
 | Terminal, metric | 14/20/400, 16/24/500 |
 
-Use sentence case, tabular numerals and right-aligned measurements. Preserve literal technical strings. Disable code ligatures by default for commands, logs and configuration. Support independent terminal scaling, local sans and monospace fallback and missing glyph fallback. Never depend on caption text for essential instructions.
+Use Inter for the primary interface and JetBrains Mono for technical content. Retain local system fallback including DejaVu Sans and DejaVu Sans Mono. Never fetch fonts at runtime. Use sentence case, tabular numerals and right-aligned measurements. Preserve literal technical strings. Disable code ligatures by default for commands, logs and configuration. Support independent terminal scaling and missing glyph fallback. Never depend on caption text for essential instructions.
 
 ### 15.4 Geometry and icons
 
-- Base grid 4 px. Spacing steps 0, 2, 4, 6, 8, 12, 16, 20, 24 and 32 px. Use 2 for optical adjustment, 8 between controls, 12 for panel padding, 16 between sections and 20 inside dialogs.
+- Use logical pixels. Base grid 4 px. Standard spacing 4, 8, 12, 16, 20, 24 and 32 px. Use 8 between controls, 12 for panel padding, 16 between sections and 20 inside dialogs.
 - Borders and dividers 1 px. Selection indicator 2 px. Focus ring 2 px with 2 px offset. Use sufficiently contrasting control boundaries for essential affordances.
-- Radius 0 for tables and panes, 2 for checkboxes, 4 for inputs, buttons and menus, 6 for dialogs. Circles only for meaningful circular controls or indicators.
+- Use 2–4 px radii for controls, menus and dialogs. Keep tables and panes square. Circles only for meaningful circular controls or indicators. This replaces the v1.0 6 px dialog radius and narrows the standard spacing scale.
 - Panel and title bar 32 px, toolbar 36, status bar 24, tabs 32, inputs and menu items 28, table headers 28. Sidebar 200 wide, normal range 160–280, collapsed 40. Scrollbar 10, divider hit area 8. Standard and large dialogs 420 and 640 wide, constrained to available space.
 - Compact row/button/navigation heights 28/28/32. Comfortable 36/36/40. Dense technical 24/24/28. Expand for scaling and translations. Compact is default.
-- Prefer a locally packaged, licensed Lucide SVG subset. Outline stroke approximately 1.5–2 px. Small 14, standard 16, toolbar 16–18, navigation 18, dialog 20–24, launcher 24–32. Inherit role color, name icon-only actions accessibly and cache only used assets. No icon font.
+- Prefer a local Lucide SVG subset after §8 dependency and licensing review. Outline icons typically measure 16–18 px with a 1.5–2 px stroke. Small 14, standard 16, toolbar 16–18, navigation 18, dialog 20–24, launcher 24–32. Inherit role color, name icon-only actions accessibly and cache only used assets. No icon font.
 
 ### 15.5 Interaction and navigation
 
-The initial session needs only terminal launch and reliable exit. Proposed bindings are Super+Enter for terminal and Super+Shift+E for session exit, subject to collision testing. Provide an accessible alternative to shortcuts.
+The [preview controls](../README.md#using-foot) remain the compatibility baseline. §24 defines the single panel, launcher, workspace actions and session menu planned for 0.2.0. Each essential action needs a keyboard path and an accessible pointer alternative.
 
-**F.** A future single top panel groups launcher and workspaces, active window, then system indicators, clock and session menu. No default dock, widgets, desktop icons or always-visible assistant. Management windows use title, toolbar with persistent active host, compact left navigation, main view, optional details and status bar. Collapse secondary panes first. Show only implemented modules. Groups are System, Infrastructure, AI, Tools and Administration.
+**F.** Management windows use title, toolbar with persistent active host, compact left navigation, main view, optional details and status bar. Collapse secondary panes first. Show only implemented modules. Groups are System, Infrastructure, AI, Tools and Administration.
 
 | Component | Rules when introduced |
 |---|---|
@@ -350,19 +412,29 @@ The initial session needs only terminal launch and reliable exit. Proposed bindi
 
 Running or healthy uses success. Intentional stop or unloaded model is neutral. Processing is informational. Only a meaningful threshold or fault triggers warning or error. Never treat high inference utilization alone as failure.
 
-Future keyboard defaults include Super for launcher, Super+E for files, Super+M for management, Super+L only with a verified locker, Alt+Tab to switch windows, Alt+F4 to close and Super+1–9 for workspaces. Application defaults include Ctrl+K commands, Ctrl+F search, Ctrl+R refresh, Ctrl+comma settings, Ctrl+B navigation, Ctrl+Shift+H host switch, F1 help and F6 pane cycling. Preserve terminal shortcuts. Provide discoverable alternatives and resolve collisions before enabling bindings.
+**F.** Future keyboard defaults include Super+E for files, Super+M for management and Super+L only with a verified locker. Application defaults include Ctrl+K commands, Ctrl+F search, Ctrl+R refresh, Ctrl+comma settings, Ctrl+B navigation, Ctrl+Shift+H host switch, F1 help and F6 pane cycling. Preserve terminal shortcuts. Provide discoverable alternatives and resolve collisions before enabling bindings.
 
 ### 15.6 Accessibility and rendering
 
 Target WCAG 2.2 AA contrast values as a native design benchmark. Normal text ≥4.5:1, large text and essential non-text information ≥3:1, preferred primary text ≥7:1. Minimum standard target 24 × 24 logical px. Use non-color cues, logical focus order, keyboard alternatives for dragging and accessible names and roles. Respect high contrast, reduced motion and local font preferences. Test at 100, 125, 150, 175 and 200 percent where supported. Record platform gaps.
 
-Prior palette calculations on selected backgrounds gave dark/light primary 9.38/12.18, secondary 6.09/6.46, muted 4.61/4.92, accent 5.78/5.78 and control borders 3.64/3.15. White on primary is 6.09. These are color ratios only. Test actual adjacent surfaces, especially focus on filled controls, disabled explanations and selection indicators.
+Historical v1.0 palette calculations on selected backgrounds gave dark/light primary 9.38/12.18, secondary 6.09/6.46, muted 4.61/4.92, accent 5.78/5.78 and control borders 3.64/3.15. White on the original primary action gave 6.09. These ratios do not qualify 0.2.0. Test actual adjacent surfaces, especially focus on filled controls, disabled explanations and selection indicators.
 
 Render on events and damage where available. Batch updates, bound caches, suspend hidden work and release unused resources. No continuous application render loop. Use immediate state changes and native cursor preferences.
 
 **F · Visible monitoring defaults.** CPU, RAM and network every 2 seconds, GPU and VRAM 3, temperature and container statistics 5, remote metrics 5–10, model status 10, disk capacity 30, clock 60. Prefer events for container and service state. Stream logs only while open. Suspend inactive subscriptions. Separately authorized monitoring services keep their own lifecycle.
 
+### 15.7 Default wallpaper for 0.2.0
+
+**Pixel Horizon — Steel Blue Edition** is the approved direction. The owner holds the reference image separately. T14 is responsible for integrating the approved asset at `assets/wallpapers/pixel-horizon-steel-blue.png` after rights review. No image or substitute accompanies this plan.
+
+Use a retro cyber pixel-art landscape with a dark graphite night sky, steel blue mountains, a pale ice-blue striped sun, a futuristic pixel skyline, muted cyan city lights, water reflections and a small black cat silhouette. Keep atmospheric detail sparse. Exclude purple and pink color directions, text and branding. Pixel Cat is a possible mascot only. Official status requires a separate owner decision.
+
+Load locally and offline. Preserve aspect ratio with a documented crop-to-fill or fit policy. Fill exposed space with solid graphite. On missing, unreadable or invalid data use the solid Background token immediately and keep the session usable. Bound decoding and allocation. Redraw on actual output or content changes only.
+
 ## 16. Anti-AI-Slop review · A
+
+Forbid decorative gradients in application chrome, glassmorphism, emoji interface icons, decorative dashboards and oversized controls without a usability reason. The wallpaper direction does not extend to application chrome.
 
 Prohibit generic purple-blue gradients, glass effects, backdrop blur, neon, decorative shadows, excessive radius and pills, oversized headings, wasteful whitespace, welcome banners, hero sections, marketing language, decorative illustrations, background shapes, random icon colors, excessive cards, invented statistics, meaningless charts, needless animation, deep visual nesting and unsuitable web navigation. No dependency solely for visual effects.
 
@@ -416,19 +488,35 @@ Headless CI can verify Rust quality and simulated failures. It cannot certify a 
 
 A VM result supports only the tested VM configuration. Label every result measured, estimated, unavailable or untested. Missing mandatory evidence leaves its gate pending.
 
-## 19. Development workflow · A sequence, P records
+## 19. Development workflow · A
 
-1. Discuss the next task's purpose, exact scope, exclusions, assumptions, risks and acceptance checks.
-2. Obtain explicit task approval. Specification approval alone does not start T01.
-3. Prepare an English Codex task prompt referencing this version and the applicable IDs. Include relevant design, dependency and performance rules.
-4. Implement only the authorized change in the agreed workspace. Show system changes separately from source edits.
-5. Review the diff, tests, dependency changes, resource impact, security boundaries and documentation. For graphical work include §16.
-6. Perform the appropriate smoke test. Distinguish automated results from owner or physical-machine checks. Record failures and repeat after fixes.
-7. Close the task only with evidence. Propose the next task separately. Do not silently promote a future feature or advance through approvals.
+1. The owner approves one milestone in an English task brief covering applicable IDs, scope, exclusions, assumptions, risks and acceptance checks.
+2. Codex verifies the repository, remote, expected base revision and working tree. Preserve unrelated work and synchronize the base by fast-forward only.
+3. Codex creates and switches to a dedicated feature branch.
+4. Codex implements only the approved scope. Identify any separately authorized system changes.
+5. Run automated tests and relevant [quality checks](../AGENTS.md). Review the diff, dependencies, resource impact, security boundaries and documentation.
+6. Commit and push the feature branch within the authorization.
+7. Obtain independent GitHub review. Address findings and repeat affected checks.
+8. Perform targeted native smoke testing when relevant and separately authorized.
+9. For graphical work, review the actual interface against §§15–16 and record accessibility gaps.
+10. Present evidence and unresolved conditions for owner acceptance.
+11. Merge only with approval, then synchronize branches. Stop before the next milestone.
+
+Keep the installed 0.1.0 Developer Preview intact. Test matching binaries from an isolated trusted development directory using explicit paths. Never mix installed and development clients. Use a separate authorized target for package transactions. Reuse valid hardware evidence where conditions are unchanged. Take lightweight observations of the affected path during development. Reserve full repeated qualification for T21 unless a specific regression warrants investigation.
 
 Task record fields are ID, objective, linked requirements, changed files, tests and environment, measured results, limitations, remaining risks and owner disposition. Update release notes and relevant guides as behavior changes. A failed check remains visible until resolved.
 
-## 20. Release roadmap · P sequencing from the earlier plan
+## 20. Release roadmap
+
+### 20.1 Developer Preview closure
+
+**Final owner disposition, 2026-12-31.** T01 through T12 development milestones are complete with documented conditions. The owner conditionally accepted T12 and 0.1.0 Developer Preview for private local use on Ubuntu Server 24.04 LTS amd64. The native Rust supervisor and Workspace Home GUI run with Sway and standalone Foot. The owner confirmed Debian package installation on the existing native workstation. Public release remains on hold. There is no production certification or gate waiver.
+
+The [five successful T11 lifecycle cycles](PERFORMANCE.md#complete-desktop-trials) averaged approximately **103.15 MiB observed session PSS**. [Mean startup](PERFORMANCE.md#latency-cleanup-and-overhead) to focused Home was approximately **1.511 s**. The mean upper bound from confirmed exit to shell return was approximately **0.102 s**. These were source-build trials. [T12 reported 103 automated tests](RELEASE.md#t12-verification-record) across 87 Rust, 12 native Python and four package tests. None of this evidence measures 0.2.0.
+
+Carry forward the [gate record and NV01 conditions](RELEASE.md#readiness). G5 lacks complete memory accounting because four shared-service PSS counters were inaccessible. Observer CPU exceeded its development goal. Dedicated GPU memory, static redraws, exceptional recovery and independent visual acceptance remain unresolved. Verify clean-server installation, installed Home process path and installed session exit status separately. Project licensing and redistribution approval remain open.
+
+The original milestone exit conditions below describe the planned evidence. The gate record determines what was actually verified.
 
 | Task | Deliverable | Exit condition |
 |---|---|---|
@@ -445,9 +533,126 @@ Task record fields are ID, objective, linked requirements, changed files, tests 
 | T11 | Benchmark and repeated lifecycle trials | Report complete-session budgets and residual resources |
 | T12 | Release review | Resolve blocking defects, finalize guides, evidence and supported configuration |
 
-**F · After v0.1.0.** First consider panel and launcher, then local system inspection and settings. Evaluate optional application management, read-only SSH inventory, container and service management, TUI, profiles and AI inspection as separately approved increments. Add privileged remote operations only after read-only identity and recovery tests. DevOps CLI and Hermes integration remain optional. No dates, version numbers or custom compositor commitment are implied.
+### 20.2 Planned milestones for 0.2.0
+
+Each milestone needs separate owner approval before implementation. The checks below supplement §19. Apply NF-01–07 throughout. See [§24](#24-desktop-shell-experience) for FR-13–20 and [§23.3](#233-desktop-shell-acceptance) for release evidence.
+
+#### T13 — Desktop Shell Foundation
+
+Establish a supervised native shell that can share the session with Home.
+
+- **Scope** covers the Layer Shell foundation, shared visual tokens, event loop and lifecycle integration. Exclude finished panel features, wallpaper and the Home startup change.
+- **Dependencies** include FR-05, FR-09–10, FR-13, the T10 renderer review and §§8, 14–16.
+- **Deliverables** include the proposed shell member, readiness and shutdown contract, token definitions and dependency decision.
+- **Acceptance** requires bounded startup, an idle event loop, intact Home fallback, independent exit and clean resource release. Headless paths stay isolated.
+- **Minimum verification** exercises configure and release, a missing protocol, timeout, child failure and cleanup in fixtures. Smoke-test an isolated start and exit on Sway.
+
+#### T14 — Desktop Background
+
+Give the desktop its approved static background.
+
+- **Scope** covers offline loading, scaling and fallback under §15.7. Exclude animation, downloads, replacement artwork and mascot adoption.
+- **Dependencies** include T13, the owner-approved Pixel Horizon image, rights review and review of any decoding dependency.
+- **Deliverables** include the approved local asset, rendering path, sizing policy and fallback diagnostics.
+- **Acceptance** requires undistorted output, predictable graphite fallback and no ongoing frame requests for a static scene.
+- **Minimum verification** compares wide and narrow outputs, missing and corrupt files, offline startup, settled redraws and memory against the solid background.
+
+#### T15 — Top Panel and Taskbar
+
+Provide persistent navigation and window context during the session.
+
+- **Scope** covers one reserved panel, workspace switcher, active application and title, running indicators where practical and essential interaction. Exclude a dock and placeholders for later actions.
+- **Dependencies** include T13–T14, FR-14, Sway state and §15 geometry.
+- **Deliverables** include the panel surface, responsive layout and focus and workspace controls.
+- **Acceptance** requires unobscured ordinary windows, correct active state and reachable controls as space contracts.
+- **Minimum verification** checks empty and occupied workspaces, long titles, narrow and scaled outputs, pointer and keyboard switching and release of the reserved area.
+
+#### T16 — Application Launcher
+
+Make installed applications searchable and safe to launch.
+
+- **Scope** covers FR-15 discovery, local icons, search, selection, launch and error handling. Exclude installation, a command prompt and unapproved XWayland support.
+- **Dependencies** include T15, the supervisor launch boundary, Desktop Entry evaluation and FR-17 collision review.
+- **Deliverables** include a launcher, a documented entry subset, structured launch requests and entry fixtures.
+- **Acceptance** requires available results only, working Home and Foot actions, safe arguments, cancellation and retry after failure.
+- **Minimum verification** tests overrides, hidden entries, missing executables, quoting, field codes, terminal entries and invalid inputs. Exercise Enter, Escape, mouse selection and a failed launch.
+
+#### T17 — Window Management
+
+Make windows and workspaces navigable without disrupting independent applications.
+
+- **Scope** covers FR-16 operations and FR-17 bindings. Exclude compositor replacement and host process management.
+- **Dependencies** include T15–T16, verified Sway IPC, workspace state and terminal shortcuts.
+- **Deliverables** include window actions, workspace controls and a tested binding map with pointer alternatives.
+- **Acceptance** requires focus and active indicators to agree, operations to affect only their intended targets and existing shortcuts to remain usable.
+- **Minimum verification** uses multiple disposable windows across workspaces. Exercise every supported operation, stale targets, shortcut collisions and independent close with keyboard and mouse.
+
+#### T18 — System Indicators
+
+Show useful local status without changing the host.
+
+- **Scope** covers FR-18 clock, date, connectivity and battery state. Exclude configuration, audio, brightness, Bluetooth and monitoring dashboards.
+- **Dependencies** include T15, local time and power sources and network status compatible with systemd-networkd.
+- **Deliverables** include read-only indicators, unavailable states and a documented update policy.
+- **Acceptance** requires correct state changes, no battery control on batteryless hosts and no high-frequency idle wakeups or required NetworkManager.
+- **Minimum verification** simulates minute and date rollover, link transitions, denied reads, charging and absent hardware. Check an idle panel and offline behavior.
+
+#### T19 — Session Menu
+
+Expose Home, version information and controlled exit in one accessible menu.
+
+- **Scope** covers FR-19 actions, warnings and cancellation. Exclude host power actions, other sessions and locking.
+- **Dependencies** include T15, T16 launch handling, FR-08–09 and the supervisor's live child state.
+- **Deliverables** include the menu, About Workspace view and shared exit flow.
+- **Acceptance** requires safe cancellation, protection for unfinished work, independent exit chords and return to the original CLI.
+- **Minimum verification** tests all actions with keyboard and pointer, with and without disposable work. Check cancellation, confirmation, exit status and cleanup.
+
+#### T20 — Desktop Integration
+
+Complete the shell transition while preserving the preview's operational guarantees.
+
+- **Scope** covers T13–T19 integration, on-demand Home, focus, shortcuts, fallback, UI and lifecycle review. Exclude new modules, package replacement and formal benchmarking.
+- **Dependencies** include FR-13–20, the preview controls and the outstanding recovery and visual conditions.
+- **Deliverables** include the integrated session, migration notes, binding matrix, failure cases and §16 review.
+- **Acceptance** requires a usable desktop without automatic Home, working Home recall, independent terminals, consistent focus, safe failure handling and preserved CLI access.
+- **Minimum verification** checks headless commands, SSH rejection, duplicate starts, offline console use, both input paths, supported scales, client loss, exit and unrelated workload survival. Simulate exceptional failures before separately authorized physical checks.
+
+#### T21 — Performance and Stability
+
+Qualify the integrated desktop against the unchanged hard limits.
+
+- **Scope** covers native resource measurements, repeated lifecycle, startup, shutdown, stability and residuals. Exclude threshold changes and publication.
+- **Dependencies** include T20, a declared native reference, matched baselines, observer review and §§13, 18.2 and 23.
+- **Deliverables** include a reproducible report with per-trial statistics, service and GPU attribution, overhead, failures and a G5 decision.
+- **Acceptance** requires at least five valid independent complete cycles meeting each hard limit with complete required evidence, restored CLI and zero owned residue. Investigate target misses separately.
+- **Minimum verification** runs §18.2 across the §13.2 conditions, captures timing and frame requests, checks immediate and +60 s cleanup and independently reviews counters and missing data.
+
+#### T22 — Debian Packaging v0.2.0
+
+Provide a simple installation and upgrade path and assess release readiness.
+
+- **Scope** covers the updated amd64 Debian package, upgrade from 0.1.0, installation, removal and release documentation. Exclude automatic deployment, tagging and publication.
+- **Dependencies** include T20 integration, T21 evidence, FR-12, FR-20, package ownership and dependency and asset notice reviews.
+- **Deliverables** include a review package, checksum, notices, installation and migration guides, test results and a gate-by-gate readiness report.
+- **Acceptance** requires verified clean install, upgrade and removal preserving user data, CLI boot, access and unrelated workloads. Any missing gate or distribution approval keeps release on hold.
+- **Minimum verification** inspects contents, permissions and dependencies. On separately authorized test systems cover both a clean APT install and an upgrade from the actual preview. Check offline operation, installed process paths, exit status, reboot, removal and purge.
+
+### 20.3 Non-binding future directions · F
+
+| Possible version | Direction |
+|---|---|
+| 0.3.0 | File management |
+| 0.4.0 | System settings |
+| 0.5.0 | Notification center and system tray |
+| 0.6.0 | Optional remote desktop |
+| 0.7.0 | Application management |
+| 0.8.0 | Server management |
+
+No dates, commitments or implementation authority follow. Local system inspection, read-only SSH inventory, container and service management, TUI and profiles remain separate proposals. Consider privileged remote operations only after read-only identity and recovery tests. AI integration, DevOps CLI and Hermes remain optional.
 
 ## 21. Initial release scope and non-goals
+
+This section records 0.1.0 only. For 0.2.0 apply the explicit extensions in §24 and retain the remaining exclusions.
 
 **A · Included.** Ubuntu Server CLI boot preserved, ordinary-user launch from an eligible local console, minimal existing Wayland compositor, terminal access, one native Rust component, readiness diagnostics, keyboard exit, cleanup, recovery, benchmark evidence and documentation.
 
@@ -474,11 +679,13 @@ A prerequisite check does not authorize installation. A visual token does not au
 | Hotkeys could collide with terminal or imply an unavailable lock | Enable only verified bindings. Preserve terminal input. | T09–T10 |
 | Installation may require package access while runtime must work offline | Document provisioning separately and test disconnected runtime. | T12 |
 
-**Open decisions with owners.** The project owner approves D1–D6 and exceptions. The implementer supplies candidate evidence, dependency review and recovery tests. Exact repository name, license, toolchain floor and command vocabulary belong in the relevant task proposals. Compositor, text stack, supervision mechanism and supported renderer remain open until measured. Missing hardware evidence limits claims. None of these decisions warrants a broader first release.
+**Open decisions.** The table records v1.0 risks. The preview now has a defined CLI, compositor, client stack and supervision model. The toolchain floor, wider renderer support and hardware coverage remain unqualified. The implementer must supply evidence for shell dependency reuse, accessible text input, Layer Shell support, application entry coverage, shortcut collisions and recovery. The owner decides exceptions, licensing, redistribution and any optional XWayland or mascot proposal.
 
 ## 23. Acceptance criteria
 
-### 23.1 T01 foundation only · Approved for implementation
+### 23.1 T01 foundation only · Historical checklist
+
+Preserved as originally scoped. See [T01 evidence](PERFORMANCE.md#t01-native-ubuntu-server-vm-executable-measurements) for results.
 
 - [ ] One Cargo workspace and one executable named desktop-session. Stable Rust with edition 2024 support. Debug and release builds succeed.
 - [ ] Help and version succeed without root or a display. Invalid arguments produce clear diagnostics and nonzero status.
@@ -501,7 +708,22 @@ A prerequisite check does not authorize installation. A visual token does not au
 
 A release requires all applicable gates to pass on the declared reference environment. Untested physical hardware remains unverified. No future feature is a v0.1.0 acceptance dependency. Record any requested waiver as a specification change before release.
 
+### 23.3 Desktop Shell acceptance
+
+Retain G1–G7 and all applicable preview conditions for 0.2.0. Require evidence against the integrated version for changed behavior. Milestone acceptance alone cannot close a release gate. Record partial results and failed or unavailable checks explicitly.
+
+| Gate | Additional 0.2.0 evidence | Milestones |
+|---|---|---|
+| G1–G2 | FR-13, FR-20. Offline startup, isolated headless paths, original reservation, trusted client selection and unchanged rejection behavior after upgrade | T13, T20, T22 |
+| G3 | FR-14–19. Demonstrate end-to-end discovery, launch, switching, status, Home, cancellation and exit via keyboard and pointer | T15–T20 |
+| G4 | FR-13, FR-15–17, FR-19–20. Exercise partial startup, shell loss, stale window identity, independent exit and safe cleanup with unrelated work present | T13, T16–T17, T19–T21 |
+| G5 | §13 and §18.2. Account for the shell, wallpaper, helpers and services. Record redraw and GPU coverage and observer cost | T21 |
+| G6 | §§15–16 and FR-14–19. Independent review of the background, both themes, scaled layouts, text, focus, mouse paths and accessibility | T14–T20 |
+| G7 | FR-12, FR-20. Verify clean installation, upgrade, installed paths, removal, recovery guides, dependency and asset rights and release disposition | T22 |
+
 ### Approval record
+
+**Historical v1.0 record at approval, 2026-12-26**
 
 | Item | State |
 |---|---|
@@ -510,3 +732,110 @@ A release requires all applicable gates to pass on the declared reference enviro
 | T01 | Approved for implementation |
 | Full desktop benchmark and hardware certification | No measurements claimed |
 | Approved by and date | Project owner, 2026-12-26 |
+
+**v1.1 planning record, 2026-12-31**
+
+| Item | State |
+|---|---|
+| T12 and 0.1.0 | Final conditional owner acceptance for private local use, 2026-12-31. See §20.1. |
+| Master specification v1.1 | Owner-approved planning scope for 0.2.0, 2026-12-31. Independent GitHub review pending. |
+| T13–T22 | Planned only. Each requires a separate owner decision. |
+
+## 24. Desktop Shell Experience
+
+These are planned 0.2.0 requirements. The [current implementation](ARCHITECTURE.md#t10-workspace-home) still starts Home automatically. The paths below describe proposals, without adding workspace members or dependencies.
+
+### FR-13 · Supervised shell
+
+Retain `desktop-session` as the foreground supervisor and default workspace member, `workspace-home` as a native window, Sway as compositor and Foot as standalone terminal. Keep `workspace-benchmark` separate and manually invoked for development. No custom compositor, desktop daemon or graphical dependency on informational CLI paths.
+
+Prefer one event-driven Rust process in the proposed `crates/workspace-shell/` member for the panel, launcher, switcher, active window information, essential indicators and session menu. Evaluate Wayland Layer Shell for panel and background surfaces and Sway IPC for events and actions. Evaluate reuse of Home's Smithay Client Toolkit, tiny-skia, Skrifa and Wayland shared-memory buffers before adding rendering dependencies. Assess text editing, shaping, fallback and accessibility for search. Consider `crates/workspace-ui/` only when real shared code warrants extraction.
+
+1. Preserve the existing preflight, reservation and [trusted executable and peer checks](SECURITY.md#manual-startup). Launch the shell only for this explicit session after verified Sway readiness. Track its direct child identity immediately. Bound initial configure, first usable surface and readiness acknowledgement.
+2. Wait for events, coalesce changes, limit queues, input sizes, buffers and retries, and wait for buffer release. Suspend hidden work. Avoid continuous redraw and unnecessary polling. Use private session channels and validated operations. Never turn UI data into arbitrary shell commands.
+3. Treat optional failures locally. Use the background fallback, mark stale status unknown, disable unsafe actions and make failed launches retryable. A lost IPC connection invalidates cached targets. Revalidate the peer and refresh state before enabling actions.
+4. During incremental development retain the working T10 path if the shell cannot start. After transition, a required shell failure must leave a usable fallback or trigger controlled recovery. Preserve existing applications when a safe fallback is available, warn before voluntary closure and keep compositor exit bindings independent. No restart loops.
+5. On shutdown refuse new launches, close surfaces and subscriptions, release buffers and descriptors, reap owned children and clean up private files within bounded deadlines. On interruption or compositor loss use the same ownership checks. Return to the original CLI, report primary and cleanup failures separately and preserve [manual recovery](../README.md#shutdown-and-recovery) for supervisor loss.
+
+### FR-14 · Desktop layout and Home transition
+
+Keep one permanent top panel while the graphical session is active. Prefer 32 logical px and reserve the actual scaled height in the compositor's usable area so ordinary windows do not overlap it.
+
+| Region | Contents in reading order |
+|---|---|
+| Left | Workspace application launcher and workspace switcher |
+| Center | Active application identity, active window title and running application indicators where practical |
+| Right | Network status, battery and charging state where available, clock and session menu |
+
+Truncate long titles and hide secondary indicators before shrinking controls or obscuring focus. Keep essential actions reachable at compact widths. Show no stale title on an empty workspace. Omit the default bottom dock, desktop widgets, desktop icons and persistent assistant panel.
+
+T10 currently requires Home's first frame and returns to Home after the last terminal closes. Keep that usable startup path until the shell can provide navigation, launch and exit independently. At T20 verify shell readiness before making Home available on demand. Super+H, the launcher and the session menu must open or focus Home. Return to a navigable desktop after the last application closes.
+
+**Proposed close behavior for review at T20.** Closing optional Home would dismiss only that window. Retain the explicit **Exit Desktop** action and document any change from T10's window-close request for session exit.
+
+### FR-15 · Application launcher
+
+Search installed, supported applications locally. Show only implemented, available actions including Workspace Home and Foot. Use local application icons with a neutral fallback. Support keyboard traversal, pointer selection and activation, Enter to launch and Escape to dismiss. Restore focus on cancellation. If availability changes, give a concise cause and retry or recovery action.
+
+Evaluate a bounded freedesktop.org Desktop Entry subset at T16. Document supported behavior and reject unsupported launch forms safely.
+
+| Decision | Required behavior |
+|---|---|
+| Discovery | Search `applications/` under [XDG data directories](https://specifications.freedesktop.org/basedir/latest/), user first (`$XDG_DATA_HOME`, default `~/.local/share`), then ordered system paths (`$XDG_DATA_DIRS`, default `/usr/local/share:/usr/share`). Bound reads and ignore invalid roots. |
+| Identity and visibility | Resolve duplicate [desktop file IDs](https://specifications.freedesktop.org/desktop-entry/latest/file-naming.html) by precedence before filtering. A higher-priority `Hidden=true` masks lower entries. Omit `NoDisplay=true`, non-application types, inapplicable desktop entries and failed [`TryExec` checks](https://specifications.freedesktop.org/desktop-entry/latest/recognized-keys.html). Keep supervisor actions distinct from display names. |
+| Arguments | Parse [`Exec` quoting and field codes](https://specifications.freedesktop.org/desktop-entry/latest/exec-variables.html) into separate arguments. Handle literal `%%`, omit absent file or URL inputs, reject malformed or unknown codes and preserve argument boundaries. Never evaluate entry strings through an implicit shell or interpolate them into Sway commands. |
+| Activation | Recheck the executable and launch policy at selection. Use validated program identity and structured arguments under the ordinary account. Route Home and Foot through the supervisor. For `Terminal=true`, require a supported standalone terminal invocation with separate arguments or omit the entry. Report failures without logging sensitive values. |
+
+Prioritize native Wayland applications. XWayland stays disabled unless separately approved after dependency and compatibility review. No application store, automatic installation or arbitrary shell command execution. Seeing a window or matching a launcher result grants no process ownership. Before enabling new launch types, cover their unfinished work in the existing exit confirmation paths, including the independent shortcuts. This protection must work before the T19 menu is available.
+
+### FR-16 · Windows and workspaces
+
+Use Sway's existing capabilities. Evaluate IPC subscriptions for window, focus and workspace changes before polling. Reconcile events with a bounded initial snapshot. Validate current targets before acting, escape untrusted titles for display and use fixed operations. Keep panel indications synchronized with actual focus.
+
+Support focus and switching, close requests, tiling, toggling floating mode, moving, resizing, fullscreen, switching workspaces and moving windows between workspaces. Restore hidden windows where supported. Offer keyboard and pointer paths and preserve independent application lifetimes.
+
+Closing a window requests closure of that window. The supervisor may clean up only verified children belonging to this invocation. An application may reuse an existing process, detach or open more than one window. A title, app ID, executable name or recycled PID alone never proves ownership. Never terminate by name, sweep a process group or disrupt unrelated host services, logins or server work.
+
+### FR-17 · Keyboard and mouse
+
+Preserve the [existing Sway bindings](../crates/desktop-session/src/start/sway.conf) in their applicable modes. Retain T10's independent interaction verification conditions.
+
+| Existing control | Action |
+|---|---|
+| Super+Enter or Ctrl+Alt+T | Open standalone Foot |
+| Ctrl+Shift+N | Open another terminal in work mode |
+| Super+H or Super+T | Show Home or return to open terminals respectively |
+| Super+Left or Super+Right | Focus the adjacent tile in work mode |
+| Super+Shift+E or Ctrl+Alt+Shift+Q | Independent desktop exit, with repeat confirmation when required |
+| Escape | Cancel a pending exit |
+
+| Proposed control | Action when supported |
+|---|---|
+| Super alone | Open launcher |
+| Alt+Tab | Switch window |
+| Alt+F4 | Request close of the active window |
+| Super+F | Toggle fullscreen |
+| Super+Shift+Space | Toggle floating |
+| Super+1–9 | Switch workspace |
+| Super+Shift+1–9 | Move window to workspace |
+| Escape | Cancel or dismiss the current interaction |
+
+Resolve collisions before implementation, including the preview's Home and terminal workspaces 1 and 2, terminal input and confirmation modes. Evaluate Super on release only after an isolated press. Suppress activation after a chord, repeat, cancellation or lost input focus. If reliable detection is unavailable, leave the binding off and provide keyboard access through the panel. Provide accessible pointer alternatives. Never advertise unavailable bindings.
+
+### FR-18 · Read-only indicators
+
+Show clock and date, battery percentage and charging state when present, and separate Wi-Fi and Ethernet connectivity. Prefer existing local interfaces and change events. Update time at minute boundaries unless greater precision is explicitly needed. Avoid continuous high-frequency polling. Distinguish absent hardware, disconnected links and unavailable data. Omit the battery display on machines without batteries.
+
+Support the current systemd-networkd environment without requiring NetworkManager, external connectivity probes or network changes. Exclude network configuration, audio controls, brightness controls, Bluetooth management and resource dashboards.
+
+### FR-19 · Session menu
+
+Offer **Workspace Home**, **About Workspace** with local version information and **Exit Desktop**. Use the existing supervisor-controlled shutdown and preserve both independent Sway exit chords. Account for potentially unfinished application work as well as terminal jobs. Warn and require explicit confirmation when work may be lost. Focus Cancel first, allow keyboard and pointer cancellation and restore focus on dismissal.
+
+Exit returns the operator to the original CLI. Exclude host shutdown, reboot, suspend, logout of other sessions and screen locking. A lock action would require a separately qualified locker and owner approval.
+
+### FR-20 · Compatibility and migration
+
+Preserve `desktop-session` help, version, `check`, `start`, argument handling and exit statuses. Retain CLI boot, physical foreground console startup, SSH launch rejection, session reservation, safe child ownership, independent terminals, controlled exit, CLI recovery and offline operation. Preserve existing user configuration and independent workloads. Introduce no persistent graphical processes or mandatory remote services.
+
+For T22 close sessions before upgrading the existing Debian package from 0.1.0. Review the APT transaction, deploy matching binaries and local assets together, and document the new panel, Home behavior and bindings. Verify the actual installed process paths and original shell's exit status. Check removal and purge preserve personal files, independently installed applications, boot and access. Keep the [preview instructions](INSTALLATION.md) applicable until an upgrade is available.

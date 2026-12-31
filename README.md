@@ -2,7 +2,9 @@
 
 [Eqooid/ubuntu-server-workspace](https://github.com/Eqooid/ubuntu-server-workspace) develops a lightweight desktop for x86_64 Ubuntu Server 24.04 LTS. The server boots to a shell and independent workloads continue without a desktop.
 
-**0.1.0 — Developer Preview.** Local package for evaluation. Public distribution, licensing and full qualification are pending. See the [release review](docs/RELEASE.md) and [changelog](CHANGELOG.md).
+**0.1.0 — Developer Preview.** The owner conditionally accepted the installed preview for private local use. Public release remains on hold. See the [release review](docs/RELEASE.md) and [changelog](CHANGELOG.md).
+
+**Planned 0.2.0 — Desktop Shell Experience.** [Master specification v1.1](docs/PROJECT_MASTER_SPECIFICATION.md) defines the [shell requirements](docs/PROJECT_MASTER_SPECIFICATION.md#24-desktop-shell-experience) and [T13–T22 roadmap](docs/PROJECT_MASTER_SPECIFICATION.md#202-planned-milestones-for-020). Each milestone needs separate approval. The instructions below cover 0.1.0.
 
 ## Quick start
 
@@ -112,11 +114,11 @@ cargo test --workspace --locked
 
 The default workspace member is [crates/desktop-session](crates/desktop-session). Its `src/` holds the entry point, parser and unit tests. Its `tests/` runs the compiled CLI.
 
-- [Approved master specification](docs/PROJECT_MASTER_SPECIFICATION.md)
+- [Master specification v1.1](docs/PROJECT_MASTER_SPECIFICATION.md) and [Developer Preview closure](docs/PROJECT_MASTER_SPECIFICATION.md#201-developer-preview-closure)
 - [Architecture and future boundaries](docs/ARCHITECTURE.md)
 - [Graphical dependency review](docs/DEPENDENCY_REVIEW.md)
 - [Standalone Sway experiment and conditional NV01 acceptance on physical hardware](docs/SWAY_EXPERIMENT.md)
 - [Development workflow](docs/DEVELOPMENT.md)
-- [Performance budgets and T01 measurements](docs/PERFORMANCE.md)
+- [Performance budgets and historical measurements](docs/PERFORMANCE.md)
 - [Security boundaries](docs/SECURITY.md)
 - [Agent instructions](AGENTS.md)
