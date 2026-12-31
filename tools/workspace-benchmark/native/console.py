@@ -149,7 +149,8 @@ def verify(snap, initial):
 def ipc(path, sway, kind, payload=b""):
     # A single connection per request. Never trust a socket basename alone.
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-        sock.settimeout(1)
+        # The socket can exist well before Sway services the first binding query.
+        sock.settimeout(10 if kind == 8 else 1)
         sock.connect(str(path))
         pid, uid, _ = struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
         check((pid, uid) == (sway, os.getuid()), "Unexpected Sway peer.")
@@ -171,6 +172,27 @@ def until(probe, seconds=10):
             return value
         time.sleep(.01)
     raise TimeoutError("Readiness deadline missed.")
+
+
+def ready_peer(session, standalone_path):
+    if session.poll() is not None:
+        raise RuntimeError("Session terminated before readiness.")
+    if standalone_path is None:
+        paths = RUNTIME.glob(f"desktop-session-{session.pid}-*/ipc")
+        candidates = children(session.pid)
+    else:
+        paths = [standalone_path]
+        candidates = [session.pid]
+    for path in paths:
+        if not path.is_socket():
+            continue
+        for pid in candidates:
+            if (PROC / str(pid) / "exe").resolve() == Path("/usr/bin/sway"):
+                try:
+                    if "default" in ipc(path, pid, 8):
+                        return path, pid
+                except (FileNotFoundError, ConnectionRefusedError, TimeoutError):
+                    return None
 
 
 def windows(node):
@@ -269,7 +291,10 @@ def run(series, label, shell):
           "Expected an unsealed, prepared series.")
     directory = series / ("cycle-" + label)
     directory.mkdir()
-    before = snapshot(shell, services())
+    initial = json.loads((series / "cycle-CLI/before.json").read_text()) if label != "CLI" else None
+    running = services()
+    before = snapshot(shell, initial["services"] if initial else running)
+    before["additional_services"] = sorted(set(running) - before["services"].keys())
     save(directory / "before.json", before)
     verify(before, before)
     diagnostics = query(BIN / "desktop-session", "check")
@@ -283,38 +308,23 @@ def run(series, label, shell):
         verify(after, before)
         check(ok, "Incomplete CLI sampling. Review retained evidence.")
         return
-    initial = json.loads((series / "cycle-CLI/before.json").read_text())
     verify(before, initial)
     standalone = label == "A"
     env = None
     if standalone:
-        path = RUNTIME / f"t11-ipc-{os.getpid()}"
+        standalone_path = RUNTIME / f"t11-ipc-{os.getpid()}"
         env = {k: os.environ[k] for k in ("HOME", "XDG_RUNTIME_DIR", "XDG_SEAT")}
-        env.update(SWAYSOCK=str(path), PATH="/usr/bin:/bin", LANG="C.UTF-8")
+        env.update(SWAYSOCK=str(standalone_path), PATH="/usr/bin:/bin", LANG="C.UTF-8")
         cmd = ["/usr/bin/sway", "-c", ROOT / "experiments/sway/config"]
     else:
+        standalone_path = None
         binary = ROOT / "target/t11-t09/release/desktop-session" if label == "B" else BIN / "desktop-session"
         cmd = [binary, "start"]
     start = time.monotonic_ns()
     session = subprocess.Popen(cmd, env=env, cwd=RUNTIME, stdout=subprocess.PIPE)
     timings = {"start_ns": start}
     try:
-        def peer():
-            if session.poll() is not None:
-                raise RuntimeError("Session terminated before readiness.")
-            paths = [path] if standalone else list(RUNTIME.glob(f"desktop-session-{session.pid}-*/ipc"))
-            for candidate in paths:
-                if not candidate.is_socket():
-                    continue
-                for pid in [session.pid] if standalone else children(session.pid):
-                    if (PROC / str(pid) / "exe").resolve() == Path("/usr/bin/sway"):
-                        try:
-                            if "default" in ipc(candidate, pid, 8):
-                                return candidate, pid
-                        except (FileNotFoundError, ConnectionRefusedError):
-                            continue
-
-        path, sway = until(peer, 20)
+        path, sway = until(lambda: ready_peer(session, standalone_path), 20)
         timings["ipc_ns"] = time.monotonic_ns() - start
 
         def request(kind, payload=b""):
@@ -377,6 +387,19 @@ def run(series, label, shell):
             os.close(descriptor)
         timings.update(exit_code=status, cleanup_ns=time.monotonic_ns() - exit_at)
         check(status == 0, "Abnormal exit.")
+    except Exception as exc:
+        timings["failure"] = ascii(str(exc))
+        # Only recover an empty compositor launched by this invocation. Never
+        # close a terminal or another client because a readiness check failed.
+        if session.poll() is None and "exit_boot_ns" not in timings:
+            try:
+                peer = ready_peer(session, standalone_path)
+                if peer and not list(windows(ipc(*peer, 4))):
+                    check(ipc(*peer, 0, b"exit")[0]["success"], "Recovery exit rejected.")
+                    timings["recovery_status"] = session.wait(timeout=10)
+            except Exception as recovery:
+                timings["recovery_error"] = ascii(str(recovery))
+        raise
     finally:
         save(directory / "events.json", timings)
         if session.poll() is None:
@@ -438,4 +461,8 @@ if __name__ == "__main__":
         else:
             raise ValueError("Unknown operation.")
     except Exception as exc:
-        sys.exit(ascii(str(exc)))
+        message = ascii(str(exc))
+        if action in ("run", "after") and not (series / "SHA256SUMS").exists():
+            with (series / f"{label}-{action}-error.txt").open("x") as log:
+                print(type(exc).__name__, message, file=log)
+        sys.exit(message)

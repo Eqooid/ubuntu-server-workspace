@@ -4,12 +4,26 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import console
 
 
 class LocalDriver(unittest.TestCase):
+    def test_cold_sway_can_retry_the_first_ipc_query(self):
+        session = Mock(pid=41)
+        session.poll.return_value = None
+        path = Mock()
+        with patch.object(Path, "resolve", return_value=Path("/usr/bin/sway")), \
+             patch("console.ipc", side_effect=[TimeoutError(), ["default"]]) as ipc:
+            self.assertIsNone(console.ready_peer(session, path))
+            self.assertEqual(console.ready_peer(session, path), (path, 41))
+            self.assertEqual(ipc.call_count, 2)
+            session.poll.return_value = 1
+            with self.assertRaises(RuntimeError):
+                console.ready_peer(session, path)
+            self.assertEqual(ipc.call_count, 2)
+
     def test_refuse_remote_before_start(self):
         with patch.dict("os.environ", SSH_CONNECTION="present"), \
              patch("os.isatty", return_value=True), \
