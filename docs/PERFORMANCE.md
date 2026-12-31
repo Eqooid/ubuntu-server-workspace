@@ -270,15 +270,29 @@ The three short idle samples in session 2 recorded 0.00% at the 100 Hz process a
 
 ## T11 native qualification
 
-**UNVERIFIED · 2026-12-31.** The workstation was unreachable over SSH during preparation. No native checkout, executable hash, fresh environment, installed CLI baseline or desktop measurement could be verified. No physical session was launched. The [native series procedure](BENCHMARKING.md#t11-native-series) and its resource screens still require physical validation.
+**UNVERIFIED · 2026-12-31.** Physical measurements follow the [native series procedure](BENCHMARKING.md#t11-native-series). Evidence from the development VM and WSL remains separate.
 
-The last [NV01 hardware record](SWAY_EXPERIMENT.md#nv01--native-linux-hardware-qualification) identifies Ubuntu Server 24.04.5 LTS, an Intel Core i5-10300H, Intel UHD with i915 and Mesa iris GLES2, and a 1920×1080 internal display at 120.002 Hz. Its pre-installation CLI and standalone observations remain historical. Recheck the current kernel, RAM, swap, graphics, power, workloads, service state and storage. No installation delta can be derived from T03 or T10.
+The physical Ubuntu Server 24.04.5 LTS workstation ran Linux 6.8.0-155-generic, x86_64, Intel Core i5-10300H (four cores, eight logical CPUs), 7,806.79 MiB visible RAM and 4,194,300 KiB swap. AC was online with 89,910,312,960 bytes available at preparation. Sway 1.9-1build2, wlroots 0.17.1, Mesa 25.2.8 and Foot 1.16.2-2ubuntu0.1 were installed. The connected internal display used i915. A second GPU used nouveau. No display manager was installed. Existing SSH, logind, D-Bus, networking, scheduled maintenance and other services stayed enabled.
+
+Native stable Rust and Cargo 1.101.0 built the locked release workspace at `3a2d765` and a separate T09 supervisor at `244f5c6`. The full revision and executable hashes are in the private inventory. Formatting, warning-denied Clippy, 84 Rust tests, both builds and eight Python checks passed before the initial run.
+
+### Installed CLI
+
+The original physical shell recorded 300/300 valid intervals over 300.000349 s with zero invalid, missed or delayed samples and maximum lateness 0.428 ms. Weighted busy CPU was 0.09252% of machine capacity. Mean available RAM was 7,272.30 MiB and estimated unavailable RAM was 534.49 MiB. Swap use and page-in and page-out deltas were zero. The observer used 0.6766% of one CPU and 2.832 MiB peak RSS over 300.009086 s. Its CPU exceeded the 0.5% development goal. System totals retain that overhead.
+
+The [NV01 pre-installation record](#nv01-standalone-sway) passed its stored integrity checks. The new installed CLI showed 0.49 MiB more estimated unavailable memory and about 0.046 percentage points more system CPU. Changes in kernel, workload, uptime and observer cost prevent attributing those differences solely to package installation.
+
+### Graphical evidence
+
+The original helper stopped during standalone readiness, leaving the compositor active. Only the start timestamp survived. A one-second IPC timeout was possible but the exact exception was unavailable. The sealed attempt is retained. The recovery observer verified the process start time, executable, configuration, socket peer and empty tree before measuring the already settled compositor. Sway disappeared between sample 143 and 144, before the observer could request exit. The cause is unknown. The 143 observed samples averaged 82.86 MiB PSS. The system window completed but the graphical window is invalid. A delayed check found the original foreground shell, free reservation, no residual desktop paths or compositor, working SSH and unchanged state for all 21 monitored services. Immediate cleanup and original exit latency are unknown.
+
+At `6a3acd6` the console helper allows more time for the first IPC query, retries a cold start, records failures and attempts to close a verified empty compositor on error. Native formatting, Clippy, locked debug and release builds, 84 Rust tests and nine Python tests passed. The private CLI reference was copied after verifying both manifests and matching executable hashes.
 
 | Physical condition | T11 evidence |
 |---|---|
-| Installed CLI | No 300-second window |
-| A · Standalone Sway | No new window |
-| B · T09 supervisor and Sway | Historical build pending native verification |
+| Installed CLI | 300/300 valid |
+| A · Standalone Sway | Incomplete, 143/300 compositor samples recovered |
+| B · T09 supervisor and Sway | Historical build ready, no window |
 | C · Current supervisor, Sway and Home | No window |
 | D1–D5 · Complete desktop with one Foot and its shell | 0 of 5 cycles attempted |
 
