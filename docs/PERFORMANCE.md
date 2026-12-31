@@ -288,10 +288,12 @@ The original helper stopped during standalone readiness, leaving the compositor 
 
 At `6a3acd6` the console helper allows more time for the first IPC query, retries a cold start, records failures and attempts to close a verified empty compositor on error. Native formatting, Clippy, locked debug and release builds, 84 Rust tests and nine Python tests passed. The private CLI reference was copied after verifying both manifests and matching executable hashes.
 
+On the retry Sway answered the IPC readiness query in 1.419 s. The 300.000419 s window had no missed or delayed deadlines. One system task stat read was unavailable. The Sway identity was stable throughout. System CPU was 0.1188%, observer CPU 0.8600% of one CPU and observer peak RSS 2.852 MiB. The 1920×1080 output ran at 120.002 Hz and scale 1. Five unique i915 clients showed no engine counter growth. Sway closed the connection before the exit reply. The helper stopped without capturing the exit status. Independent checks at +19.55 and +69.38 s found the original foreground shell, free reservation, no observed residue and unchanged services. Immediate cleanup for A remains unverified.
+
 | Physical condition | T11 evidence |
 |---|---|
 | Installed CLI | 300/300 valid |
-| A · Standalone Sway | Incomplete, 143/300 compositor samples recovered |
+| A · Standalone Sway | Retry at `6a3acd6` recorded 300/300 valid intervals, 83.764 MiB mean and peak PSS, 91.434 MiB RSS and zero observed CPU ticks |
 | B · T09 supervisor and Sway | Historical build ready, no window |
 | C · Current supervisor, Sway and Home | No window |
 | D1–D5 · Complete desktop with one Foot and its shell | 0 of 5 cycles attempted |

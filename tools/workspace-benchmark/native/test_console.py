@@ -10,6 +10,38 @@ import console
 
 
 class LocalDriver(unittest.TestCase):
+    def test_peer_eof_is_only_allowed_for_exit(self):
+        with patch("console.socket.socket") as factory:
+            sock = factory.return_value.__enter__.return_value
+            sock.getsockopt.return_value = console.struct.pack("3i", 41, console.os.getuid(), 0)
+            stream = sock.makefile.return_value.__enter__.return_value
+            stream.read.return_value = b""
+            self.assertIsNone(console.ipc("fixture", 41, 0, b"exit"))
+            with self.assertRaisesRegex(RuntimeError, "IPC closed"):
+                console.ipc("fixture", 41, 0, b"mode work")
+            stream.read.return_value = b"i3-"
+            with self.assertRaisesRegex(RuntimeError, "IPC closed"):
+                console.ipc("fixture", 41, 0, b"exit")
+
+    def test_closed_exit_requires_clean_owned_child_status(self):
+        session = Mock(pid=41)
+        request = Mock(return_value=None)
+        with patch("console.os.pidfd_open", return_value=5), patch("console.os.close"), \
+             patch("console.select.select", return_value=([5], [], [])) as wait:
+            session.wait.return_value = 0
+            timings = {}
+            console.normal_exit(session, request, timings)
+            self.assertEqual((timings["exit_reply"], timings["exit_code"]), ("closed", 0))
+            session.wait.return_value = 1
+            with self.assertRaisesRegex(RuntimeError, "Abnormal exit"):
+                console.normal_exit(session, request, {})
+            wait.return_value = ([], [], [])
+            with self.assertRaisesRegex(RuntimeError, "timeout"):
+                console.normal_exit(session, request, {})
+            request.return_value = [dict(success=False)]
+            with self.assertRaisesRegex(RuntimeError, "rejected"):
+                console.normal_exit(session, request, {})
+
     def test_cold_sway_can_retry_the_first_ipc_query(self):
         session = Mock(pid=41)
         session.poll.return_value = None

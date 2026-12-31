@@ -156,12 +156,37 @@ def ipc(path, sway, kind, payload=b""):
         check((pid, uid) == (sway, os.getuid()), "Unexpected Sway peer.")
         sock.sendall(struct.pack("<6sII", b"i3-ipc", len(payload), kind) + payload)
         with sock.makefile("rb") as stream:
-            header = stream.read(14)
+            try:
+                header = stream.read(14)
+            except ConnectionResetError:
+                if kind == 0 and payload == b"exit":
+                    return None
+                raise
+            # Sway can retire the IPC server before flushing its exit reply.
+            # EOF alone never proves success. Require the owned child's status.
+            if header == b"" and kind == 0 and payload == b"exit":
+                return None
             check(len(header) == 14, "Sway IPC closed.")
             magic, size, reply = struct.unpack("<6sII", header)
             check((magic, reply) == (b"i3-ipc", kind) and size <= 1024 * 1024,
                   "Invalid Sway reply.")
             return json.loads(stream.read(size))
+
+
+def normal_exit(session, request, timings):
+    descriptor = os.pidfd_open(session.pid)
+    try:
+        timings["exit_boot_ns"] = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+        exit_at = time.monotonic_ns()
+        reply = request(0, b"exit")
+        timings["exit_reply"] = "closed" if reply is None else "received"
+        check(reply is None or reply[0]["success"], "Sway exit rejected.")
+        check(select.select([descriptor], [], [], 10)[0], "Session exit timeout.")
+        status = session.wait()
+        timings.update(exit_code=status, cleanup_ns=time.monotonic_ns() - exit_at)
+        check(status == 0, "Abnormal exit.")
+    finally:
+        os.close(descriptor)
 
 
 def until(probe, seconds=10):
@@ -376,17 +401,7 @@ def run(series, label, shell):
         else:
             check([w["app_id"] for w in windows(request(4))] == ["org.eqooid.WorkspaceHome"],
                   "Unexpected client. Exit manually.")
-        timings["exit_boot_ns"] = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
-        exit_at = time.monotonic_ns()
-        check(request(0, b"exit")[0]["success"], "Sway exit rejected.")
-        descriptor = os.pidfd_open(session.pid)
-        try:
-            check(select.select([descriptor], [], [], 10)[0], "Supervisor exit timeout.")
-            status = session.wait()
-        finally:
-            os.close(descriptor)
-        timings.update(exit_code=status, cleanup_ns=time.monotonic_ns() - exit_at)
-        check(status == 0, "Abnormal exit.")
+        normal_exit(session, request, timings)
     except Exception as exc:
         timings["failure"] = ascii(str(exc))
         # Only recover an empty compositor launched by this invocation. Never
@@ -395,8 +410,9 @@ def run(series, label, shell):
             try:
                 peer = ready_peer(session, standalone_path)
                 if peer and not list(windows(ipc(*peer, 4))):
-                    check(ipc(*peer, 0, b"exit")[0]["success"], "Recovery exit rejected.")
-                    timings["recovery_status"] = session.wait(timeout=10)
+                    recovery_events = {}
+                    timings["recovery"] = recovery_events
+                    normal_exit(session, lambda kind, data: ipc(*peer, kind, data), recovery_events)
             except Exception as recovery:
                 timings["recovery_error"] = ascii(str(recovery))
         raise
