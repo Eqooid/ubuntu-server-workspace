@@ -1,10 +1,6 @@
 # Source from interactive Bash so it really regains the foreground between trials.
 if [[ $- != *i* || $- != *m* || ! -t 0 || $BASHPID != $$ || $# -lt 1 || $# -gt 2 ||
-      ! -f $1/environment.json || -e $1/SHA256SUMS || -e $1/cycle-B ||
-      ( $# == 1 && -e $1/cycle-CLI ) ||
-      ( $# == 2 && ( ! -f $1/CLI/results.json || ! -f $1/cycle-CLI/after.json ||
-        ( $2 != A && $2 != B ) || ( $2 == A && -e $1/cycle-A ) ||
-        ( $2 == B && ( ! -f $1/A/results.json || ! -f $1/cycle-A/later.json ) ) ) ) ]]; then
+      ! -f $1/environment.json || -e $1/SHA256SUMS || -e $1/cycle-D1 ]]; then
     printf '%s\n' 'Source this driver with a new prepared series from interactive Bash.' >&2
     return 1 2>/dev/null || exit 1
 fi
@@ -12,12 +8,26 @@ fi
 _t11_console_series() {
     local base=$1 stage stamp pid group foreground rest result=0
     local -a coordinator=(/usr/bin/python3 -I -B "${BASH_SOURCE[0]%/*}/console.py")
-    local -a stages=(B D1 D2 D3 D4 D5)
-    if [[ $# == 1 ]]; then
-        stages=(CLI A "${stages[@]}")
-    elif [[ $2 == A ]]; then
-        stages=(A "${stages[@]}")
-    fi
+    local -a stages=(D1 D2 D3 D4 D5)
+    case ${2-CLI} in
+        CLI) stages=(CLI A B "${stages[@]}") ;;
+        A) stages=(A B "${stages[@]}") ;;
+        B) stages=(B "${stages[@]}") ;;
+        D1) [[ -f $base/C/results.json && -f $base/cycle-C/later.json ]] || return 1 ;;
+        *) return 1 ;;
+    esac
+    for stage in CLI A B; do
+        [[ $stage == "${stages[0]}" ]] && break
+        [[ -f $base/$stage/results.json ]] || return 1
+        if [[ $stage == CLI ]]; then
+            [[ -f $base/cycle-CLI/after.json ]] || return 1
+        else
+            [[ -f $base/cycle-$stage/later.json ]] || return 1
+        fi
+    done
+    for stage in "${stages[@]}"; do
+        [[ ! -e $base/cycle-$stage && ! -e $base/$stage ]] || return 1
+    done
     for stage in "${stages[@]}"; do
         printf 'T11 %s\n' "$stage"
         "${coordinator[@]}" run "$base" "$stage" "$$" 0 || { result=1; break; }

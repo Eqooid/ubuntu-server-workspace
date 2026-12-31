@@ -294,9 +294,11 @@ On the retry Sway answered the IPC readiness query in 1.419 s. The 300.000419 s 
 |---|---|
 | Installed CLI | 300/300 valid |
 | A · Standalone Sway | Retry at `6a3acd6` recorded 300/300 valid intervals, 83.764 MiB mean and peak PSS, 91.434 MiB RSS and zero observed CPU ticks |
-| B · T09 supervisor and Sway | Historical build ready, no window |
-| C · Current supervisor, Sway and Home | No window |
+| B · T09 supervisor and Sway | 300/300 valid, mean 84.666 MiB PSS, zero observed CPU ticks |
+| C · Current supervisor, Sway and Home | 300/300 valid, mean 89.146 MiB PSS, zero observed CPU ticks |
 | D1–D5 · Complete desktop with one Foot and its shell | 0 of 5 cycles attempted |
+
+At `f28cb7a` the B supervisor returned 0 after Sway closed IPC. Both cleanup checks passed. After C, the first terminal observation timed out because Sway reported the supervisor PID for both inherited Wayland connections. Independent inspection confirmed one focused Foot, its foreground Bash child without jobs, and Home. The verified session received normal confirmation and exit over its own IPC socket. The supervisor disappeared within 103 ms. Its original parent was no longer available to collect the status. Immediate and +60 s observations found no surviving owned processes or artifacts, a free reservation, the original foreground shell, working SSH and unchanged monitored services. This interrupted attempt supplies no complete desktop trial.
 
 | Acceptance check | Status | Evidence required |
 |---|---|---|

@@ -79,6 +79,28 @@ class LocalDriver(unittest.TestCase):
         tree = dict(nodes=[dict(floating_nodes=[home]), dict(nodes=[terminal])])
         self.assertEqual(list(console.windows(tree)), [home, terminal])
 
+    def test_inherited_wayland_peer_still_requires_one_owned_terminal(self):
+        tree = dict(app_id="foot", focused=True, pid=41)
+        family = {41: [42, 43, 44], 44: [45], 45: []}
+        fields = [b"S", b"44", b"45", b"45", b"1", b"45"] + [b"0"] * 13 + [b"500"]
+        with tempfile.TemporaryDirectory() as tmp, patch("console.PROC", Path(tmp)), \
+             patch("console.children", side_effect=family.get), \
+             patch("console.fields", return_value=fields), \
+             patch("console.pwd.getpwuid", return_value=Mock(pw_shell="/bin/bash")):
+            for pid, exe in [(44, "/usr/bin/foot"), (45, "/bin/bash"), (46, "/usr/bin/foot")]:
+                proc = Path(tmp) / str(pid)
+                proc.mkdir()
+                (proc / "exe").symlink_to(exe)
+            for peer in (41, 44):
+                self.assertEqual(console.terminal(dict(tree, pid=peer), 41), (44, 500, 45, 500))
+            self.assertIsNone(console.terminal(dict(tree, pid=99), 41))
+            self.assertIsNone(console.terminal(dict(tree, focused=False), 41))
+            family[45] = [47]
+            self.assertIsNone(console.terminal(tree, 41))
+            family[45] = []
+            family[41].append(46)
+            self.assertIsNone(console.terminal(tree, 41))
+
     def test_aggregate_preserves_anomalies_and_refuses_overwrite(self):
         with tempfile.TemporaryDirectory() as tmp:
             series = Path(tmp)

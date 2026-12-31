@@ -228,12 +228,17 @@ def windows(node):
 
 
 def terminal(tree, root):
-    views = [w for w in windows(tree) if w["app_id"] == "foot" and w.get("focused")]
-    if len(views) != 1:
+    views = [w for w in windows(tree) if w["app_id"] == "foot"]
+    if len(views) != 1 or not views[0].get("focused"):
         return None
-    pid = views[0]["pid"]
-    if pid not in children(root) or (PROC / str(pid) / "exe").resolve() != Path("/usr/bin/foot"):
+    # The supervisor connects WAYLAND_SOCKET before exec. Sway can therefore
+    # report the supervisor as the peer for both Home and Foot. Attribute the
+    # terminal via the sole live Foot child and validate the view separately.
+    feet = [pid for pid in children(root)
+            if (PROC / str(pid) / "exe").resolve() == Path("/usr/bin/foot")]
+    if len(feet) != 1 or views[0].get("pid") not in (root, feet[0]):
         return None
+    pid = feet[0]
     shells = children(pid)
     if len(shells) != 1:
         return None
@@ -334,6 +339,12 @@ def run(series, label, shell):
         check(ok, "Incomplete CLI sampling. Review retained evidence.")
         return
     verify(before, initial)
+    retained_home = series / "C/results.json"
+    if label == "D1" and retained_home.exists():
+        home = json.loads(retained_home.read_text())
+        check(home["complete"] and home["valid"] == 300 and
+              home["roles"] == [dict(supervisor=1, sway=1, home=1)] and
+              (series / "cycle-C/later.json").is_file(), "Review retained Home evidence.")
     standalone = label == "A"
     env = None
     if standalone:
@@ -383,7 +394,7 @@ def run(series, label, shell):
                 timings["measurement_error"] = ascii(str(exc))
                 return False
 
-        valid = label != "D1" or idle("C")
+        valid = label != "D1" or retained_home.is_file() or idle("C")
         if label.startswith("D") and valid:
             launch = time.monotonic_ns()
             check(request(0, b"exec /usr/bin/printenv WAYLAND_DISPLAY")[0]["success"],
