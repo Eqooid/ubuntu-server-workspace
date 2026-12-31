@@ -1,0 +1,12 @@
+Ubuntu Server Workspace
+https://github.com/Eqooid/ubuntu-server-workspace
+
+Project licensing is undecided. No public redistribution permission is
+granted by this preview. Owner review is required before publication.
+
+Third-party notices follow for the locked Linux build, including build
+dependencies and Wayland protocol definitions. Use the MIT option where
+offered, retaining additional terms including Unicode data notices.
+See also rust-COPYRIGHT-library.html.gz in this directory for the Rust
+standard library and its dependencies. Ubuntu supplies native libraries,
+programs and fonts separately with their own package documentation.

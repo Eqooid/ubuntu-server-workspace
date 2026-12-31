@@ -33,6 +33,34 @@ impl Drop for PrivateDir {
 }
 
 #[test]
+fn missing_or_linked_home_is_rejected() {
+    let PrivateDir(ref dir, uid) = PrivateDir::new();
+    let launcher = dir.join("desktop-session");
+    let client = dir.join("workspace-home");
+    assert!(home::command(&launcher, uid).is_err());
+    symlink("/usr/bin/true", &client).unwrap();
+    assert!(home::command(&launcher, uid).is_err());
+    fs::remove_file(client).unwrap();
+}
+
+#[test]
+fn development_home_requires_a_trusted_executable_beside_the_launcher() {
+    let PrivateDir(ref dir, uid) = PrivateDir::new();
+    let launcher = dir.join("desktop-session");
+    let client = dir.join("workspace-home");
+    File::create(&client).unwrap();
+    for mode in [0o644, 0o775, 0o757, 0o4755, 0o2755] {
+        fs::set_permissions(&client, Permissions::from_mode(mode)).unwrap();
+        assert!(home::command(&launcher, uid).is_err());
+    }
+    fs::set_permissions(&client, Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(home::command(&launcher, uid).unwrap().get_program(), client);
+    fs::set_permissions(dir, Permissions::from_mode(0o777)).unwrap();
+    assert!(home::command(&launcher, uid).is_err());
+    fs::remove_file(client).unwrap();
+}
+
+#[test]
 fn runtime_is_bound_to_the_user_and_rejects_links_and_unsafe_modes() {
     let PrivateDir(ref path, uid) = PrivateDir::new();
     assert!(runtime::standard_path(uid, Some(path)).is_err());

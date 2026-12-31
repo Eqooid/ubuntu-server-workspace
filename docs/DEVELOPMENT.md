@@ -16,6 +16,8 @@ cargo clippy --version
 
 The compiled CLI runs offline without Rust, a display, root, Docker or background services. The separate graphical member needs the [T10 build and runtime prerequisites](DEPENDENCY_REVIEW.md#t10-workspace-home).
 
+For the private Developer Preview, follow the [native Debian build and verification procedure](RELEASE.md#build-and-inspect). End users can use [APT installation](INSTALLATION.md) directly.
+
 ## Workflow and local verification
 
 Read [the specification](PROJECT_MASTER_SPECIFICATION.md) and [agent instructions](../AGENTS.md). Confirm scope and expected behavior. The default build selects the application in `crates/desktop-session`. Use `--workspace` to include Workspace Home and the independent development tool in `tools/workspace-benchmark`. Run these commands from the virtual workspace root.

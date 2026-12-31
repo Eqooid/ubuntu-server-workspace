@@ -56,9 +56,7 @@ fn start(out: &mut impl Write, err: &mut impl Write) -> Result<(), String> {
     if !executable.is_file() || executable.uid() != 0 || executable.mode() & 0o6022 != 0 {
         return Err("Sway must be a trusted, unprivileged system executable.".into());
     }
-    let executable = env::current_exe()
-        .map_err(|_| "Cannot locate Workspace Home.")?
-        .with_file_name("workspace-home");
+    let executable = env::current_exe().map_err(|_| "Cannot locate Workspace Home.")?;
     let home = home::command(&executable, local.uid)?;
     let storage = runtime::Storage::create(&path, local.uid)?;
     if !terminal::available() {

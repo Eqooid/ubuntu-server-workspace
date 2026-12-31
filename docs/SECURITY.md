@@ -32,7 +32,9 @@ Each request checks `/usr/bin/foot` for a root-owned regular executable without 
 
 ### T10 Home boundary
 
-The supervisor resolves `workspace-home` next to its own executable, outside PATH lookup. Use a trusted directory under the operator's control. The client must be a regular executable owned by that user or root, without set-ID bits or group/other write access. The metadata check and exec are separate. Never deploy the pair in a directory another account can modify. The private configuration, reservation, SSH rejection, child identity and parent-death rules above also apply to T10.
+On Linux the supervisor uses its actual executable path. Installed `/usr/bin/desktop-session` selects only `/usr/lib/ubuntu-server-workspace/workspace-home`. Its private directory and client require root ownership. Other absolute `desktop-session` paths use only the sibling client and also permit the logged-in owner. Neither PATH, the working directory nor a fallback search selects Home.
+
+The launcher rejects symlinks and group/other write access on the client and its immediate directory. The client must be a regular executable without set-ID bits. The metadata check and exec are separate. Use trusted ancestors and keep the development pair outside shared writable directories. The private configuration, reservation, SSH rejection, child identity and parent-death rules above still apply.
 
 Only the locale is set in Home's cleared environment. Standard input carries an unnamed connected Unix datagram socket. Standard output carries the verified Wayland connection. Neither descriptor is a shell or a terminal. Home validates connected endpoints, makes no display lookup, executes no children and receives no Sway IPC path. The helper for discovering the display is the same literal printenv invocation as in T09. The supervisor uses fixed mode and workspace commands. No UI string becomes a command.
 

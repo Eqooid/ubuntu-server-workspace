@@ -1,0 +1,12 @@
+Package: ubuntu-server-workspace
+Version: @VERSION@
+Architecture: amd64
+Section: x11
+Priority: optional
+Maintainer: Pika Coder <55015950+pika-coder@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: sway, foot, fonts-dejavu-core, systemd, libpam-systemd, udev, libc6 (>= 2.39), libgcc-s1, libxkbcommon0 (>= 1.6.0)
+Homepage: https://github.com/Eqooid/ubuntu-server-workspace
+Description: manual Wayland session for Ubuntu Server (Developer Preview)
+ Start Sway and Workspace Home from a local console, open Foot terminals
+ on demand and return to the shell. No display manager is required.

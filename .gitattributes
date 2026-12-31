@@ -1,4 +1,5 @@
 scripts/*.sh text eol=lf
+packaging/debian/* text eol=lf
 tools/workspace-benchmark/native/driver.sh text eol=lf
 experiments/sway/config text eol=lf
 crates/desktop-session/src/start/sway.conf text eol=lf

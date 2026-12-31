@@ -4,22 +4,42 @@ use desktop_session::{Channel, Message};
 use std::io;
 use std::os::fd::OwnedFd;
 use std::os::unix::{fs::MetadataExt, net::UnixDatagram};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const MISSING: &str =
-    "Build workspace-home beside desktop-session. Check ownership and executable permissions.";
+const MISSING: &str = "Cannot use Workspace Home. Check the package or build both executables in a trusted directory.";
 const FAILED: &str =
     "Workspace Home failed. Check the matching build, libxkbcommon, local fonts and Sway display.";
 const TIMEOUT: &str =
     "Workspace Home readiness timed out. Check Sway, fonts and the matching client build.";
-const CHANNEL: &str = "Workspace Home protocol failure. Rebuild both executables together.";
+const CHANNEL: &str = "Workspace Home protocol failure. Check that both executables match.";
 
-pub(super) fn command(path: &Path, uid: u32) -> Result<Command, &'static str> {
+// Linux current_exe identifies the running file even when invoked through a link.
+// A broken package must never fall back to a development copy.
+fn location(launcher: &Path, uid: u32) -> Result<(PathBuf, u32), &'static str> {
+    if launcher == Path::new("/usr/bin/desktop-session") {
+        return Ok(("/usr/lib/ubuntu-server-workspace/workspace-home".into(), 0));
+    }
+    if !launcher.is_absolute() || launcher.file_name().is_none_or(|n| n != "desktop-session") {
+        return Err(MISSING);
+    }
+    Ok((launcher.with_file_name("workspace-home"), uid))
+}
+
+pub(super) fn command(launcher: &Path, uid: u32) -> Result<Command, &'static str> {
+    let (path, owner) = location(launcher, uid)?;
+    let dir = path
+        .parent()
+        .ok_or(MISSING)?
+        .symlink_metadata()
+        .map_err(|_| MISSING)?;
+    if !dir.is_dir() || (dir.uid() != owner && dir.uid() != 0) || dir.mode() & 0o022 != 0 {
+        return Err(MISSING);
+    }
     let m = path.symlink_metadata().map_err(|_| MISSING)?;
     if !m.is_file()
-        || (m.uid() != uid && m.uid() != 0)
+        || (m.uid() != owner && m.uid() != 0)
         || m.mode() & 0o6022 != 0
         || m.mode() & 0o111 == 0
     {
@@ -179,8 +199,20 @@ impl Home {
 }
 
 #[test]
-fn missing_or_linked_home_is_rejected() {
-    assert!(command(Path::new("/usr/bin/true/missing"), 0).is_err());
-    assert!(command(Path::new("/proc/self/exe"), 0).is_err());
-    assert!(command(Path::new("/usr/bin/true"), 1).is_ok());
+fn installed_home_requires_the_private_root_owned_client() {
+    assert_eq!(
+        location(Path::new("/usr/bin/desktop-session"), 1000),
+        Ok(("/usr/lib/ubuntu-server-workspace/workspace-home".into(), 0))
+    );
+}
+
+#[test]
+fn relative_and_deleted_launchers_are_rejected() {
+    for name in [
+        "desktop-session",
+        "./desktop-session",
+        "/usr/bin/desktop-session (deleted)",
+    ] {
+        assert!(location(Path::new(name), 1000).is_err());
+    }
 }
