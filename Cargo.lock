@@ -503,6 +503,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "workspace-shell"
+version = "0.1.0"
+dependencies = [
+ "desktop-session",
+ "rustix",
+ "smithay-client-toolkit",
+]
+
+[[package]]
 name = "xcursor"
 version = "0.3.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"

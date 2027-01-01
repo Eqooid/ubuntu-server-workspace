@@ -42,6 +42,12 @@ Each direction numbers its ordered datagrams modulo 256 and accepts exactly two 
 
 Host display reads the kernel hostname once and accepts up to 64 printable non-space ASCII bytes. Other values show as unavailable. Nothing transmits the hostname. Treat optional local previews as machine-specific. Font parsing is confined to fixed system paths and limited file sizes. No remote fonts, clipboard, public listener, runtime network or telemetry are involved. See the [resolved dependency review](DEPENDENCY_REVIEW.md#t10-workspace-home).
 
+### T13 shell boundary
+
+The T10 selection rules also cover the fixed name `workspace-shell`. The installed path would be `/usr/lib/ubuntu-server-workspace/workspace-shell`. The preview package remains unchanged. Development selection uses only a sibling of the running supervisor. An absent or untrusted shell leaves Home available. Protect all ancestors and keep matching builds together. The same-user check-to-exec limitation still applies.
+
+The optional child inherits a second independently peer-verified Wayland stream on stdout and its own unnamed datagram endpoint on stdin. It makes no environment-based display lookup, opens no listener and receives no Sway IPC path. The only accepted client message is one Ready during startup. Replies are Active once and Shutdown at any stage. Home operations on this channel trigger fallback. Exit code 3 identifies a missing Layer Shell protocol. The supervisor discards client stderr and reports fixed messages. Output names, display paths and protocol text never become commands. The shell selects no input devices and starts no processes.
+
 ## Controls required for later tasks
 
 - Reject privileged graphical startup. Preserve device permissions. Launch fixed executables with structured arguments and avoid arbitrary shell evaluation.

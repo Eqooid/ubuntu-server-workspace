@@ -1,0 +1,10 @@
+[package]
+name = "workspace-shell"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+desktop-session = { path = "../desktop-session" }
+rustix = { version = "1", default-features = false, features = ["std", "event"] }
+smithay-client-toolkit = { version = "0.21.1", default-features = false }

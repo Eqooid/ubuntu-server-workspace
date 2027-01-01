@@ -1,8 +1,10 @@
+mod client;
 mod home;
 mod ipc;
 use desktop_session::Message;
 mod linux;
 mod runtime;
+mod shell;
 mod terminal;
 
 #[cfg(test)]
@@ -68,7 +70,11 @@ fn start(out: &mut impl Write, err: &mut impl Write) -> Result<(), String> {
         STARTUP,
         out,
         err,
-        (home, terminal::prepare),
+        (
+            home,
+            shell::command(&executable, local.uid),
+            terminal::prepare,
+        ),
         |config, socket| sway(&local, &path, config, socket),
     );
     session.finish(result, err)?;
@@ -98,6 +104,7 @@ struct Session<'a> {
     storage: Option<runtime::Storage>,
     child: Option<Child>,
     home: Option<home::Home>,
+    shell: shell::Shell,
     terminals: terminal::Terminals,
     signals: &'a linux::Signals,
 }
@@ -108,6 +115,7 @@ impl<'a> Session<'a> {
             storage: Some(storage),
             child: None,
             home: None,
+            shell: shell::Shell::default(),
             terminals: terminal::Terminals::default(),
             signals,
         }
@@ -119,8 +127,9 @@ impl<'a> Session<'a> {
         timeout: Duration,
         out: &mut impl Write,
         err: &mut impl Write,
-        (home_command, mut terminal): (
+        (home_command, shell_command, mut terminal): (
             Command,
+            Result<Command, &'static str>,
             impl FnMut(&mut runtime::Storage, &Path, &str) -> Result<Command, &'static str>,
         ),
         command: impl FnOnce(&Path, &Path) -> Command,
@@ -170,6 +179,17 @@ impl<'a> Session<'a> {
         home.ready(self.signals, child, deadline)?;
         writeln!(out, "Desktop session ready.").map_err(|_| OUTPUT_ERROR)?;
         home.send(Message::Active)?;
+        self.signals.check()?;
+        if let Err(reason) = self.shell.start(
+            shell_command,
+            &socket,
+            &home.display,
+            child.id(),
+            uid,
+            self.signals,
+        ) {
+            let _ = writeln!(err, "{reason} {}", shell::FALLBACK);
+        }
         loop {
             self.signals.check()?;
             if let Some(status) = child
@@ -198,6 +218,7 @@ impl<'a> Session<'a> {
                 }
                 return Err("Workspace Home exited unexpectedly. Check local fonts, display size and the client build.".into());
             }
+            self.shell.update(err)?;
             let (last, failed) = self
                 .terminals
                 .reap(err)
@@ -228,8 +249,14 @@ impl<'a> Session<'a> {
                     Ok(n) if &message[..n] == home.display.as_bytes() => (),
                     Ok(_) => continue,
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                        linux::wait(&events, &requests, home.socket())
-                            .map_err(|_| "Cannot wait for session events.")?;
+                        linux::wait(
+                            &events,
+                            &requests,
+                            home.socket(),
+                            self.shell.socket(),
+                            self.shell.deadline(),
+                        )
+                        .map_err(|_| "Cannot wait for session events.")?;
                         continue;
                     }
                     Err(_) => return Err("Cannot receive terminal requests.".into()),
@@ -265,6 +292,7 @@ impl<'a> Session<'a> {
     // Every startup and active-session outcome comes here. Only retire a
     // resource once. Keep the lock and files if reaping cannot be confirmed.
     fn finish(&mut self, result: Result<(), String>, err: &mut impl Write) -> Result<(), String> {
+        let shell = self.shell.shutdown();
         let home = self.home.as_mut().map_or(Ok(()), home::Home::shutdown);
         if home.is_ok() || self.home.as_mut().is_some_and(|h| h.exited() == Ok(true)) {
             self.home = None;
@@ -272,6 +300,7 @@ impl<'a> Session<'a> {
         let terminals = self.terminals.shutdown();
         let stopped = self.child.as_mut().map_or(Ok(()), stop);
         let cleanup = if self.home.is_none()
+            && self.shell.socket().is_none()
             && self.terminals.empty()
             && (stopped.is_ok()
                 || matches!(self.child.as_mut().map(Child::try_wait), Some(Ok(Some(_)))))
@@ -286,9 +315,16 @@ impl<'a> Session<'a> {
             )
         };
         let mut outcome = result;
-        for failure in [home, terminals, stopped, cleanup, self.signals.check()]
-            .into_iter()
-            .filter_map(Result::err)
+        for failure in [
+            shell,
+            home,
+            terminals,
+            stopped,
+            cleanup,
+            self.signals.check(),
+        ]
+        .into_iter()
+        .filter_map(Result::err)
         {
             if outcome.is_err() {
                 let _ = writeln!(err, "{failure}");

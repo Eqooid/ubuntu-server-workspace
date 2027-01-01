@@ -365,3 +365,20 @@ The 140 files in the private final manifest passed SHA-256 checks. Independent r
 | G5 resources | UNVERIFIED | Missing shared-service PSS prevents full RAM qualification |
 
 Keep G5 open pending adequate matched service accounting. No desktop hard-limit breach was observed. No thresholds, application behavior or release scope changed.
+
+## T13 shell foundation
+
+On 2027-01-01 both locked workspace builds passed under Ubuntu 24.04.1 WSL2, stable Rust 1.101.0, x86_64 GNU. File sizes from `cargo build --workspace --release --locked` before packaging follow. The benchmark tool remains separate.
+
+| Release executable | Bytes on disk |
+|---|---:|
+| desktop-session | 698,992 |
+| workspace-shell | 1,292,064 |
+| workspace-home | 2,768,912 |
+| workspace-benchmark | 743,328 |
+
+The optional process adds Wayland connection and protocol state, one thread and a shared 64-byte slot pool for four bytes of immutable ARGB8888 content. These are design dimensions. Actual memory includes page rounding, mapped code, compositor resources and buffers awaiting release. Up to eight surfaces share the pixel. Only the first commit with content on each surface requests a callback. The shell has no idle timer. The supervisor returns to an indefinite event wait after the single readiness deadline clears.
+
+The simulated peer verified that duplicate configure and buffer release caused no further frame requests in brief static checks. This leaves physical frame activity, startup, shutdown, CPU, GPU and PSS unmeasured. The fixture cannot establish performance qualification.
+
+Retain [§13](PROJECT_MASTER_SPECIFICATION.md#13-performance-budget). Investigate shell idle PSS above 15 MiB. Development targets for desktop, desktop with terminal and desktop with Home and terminal are ≤130, ≤150 and ≤170 MiB respectively. Home is mandatory at T13 and wallpaper and panel are absent. T21 must measure the complete session with attributable services and retain the strict per-trial limits below 300,000,000 bytes and below 1% of one logical CPU, zero surviving owned processes and no unnecessary continuous redraws.

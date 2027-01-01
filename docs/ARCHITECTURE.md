@@ -61,6 +61,20 @@ Home's close and exit actions ask the supervisor to check its live terminal list
 
 The client dispatches XKB keyboard events, pointer frames, output scale, XDG configure and supervisor replies in one blocking event loop. It paints only on changes, coalesces updates behind one frame callback and waits for release when both shared-memory buffers are busy. The renderer and hit testing share logical geometry. See [performance](PERFORMANCE.md#t10-workspace-home) and [security](SECURITY.md#t10-home-boundary).
 
+## T13 Desktop Shell Foundation
+
+T13 implements [FR-13](PROJECT_MASTER_SPECIFICATION.md#fr-13--supervised-shell) for incremental development. The foreground supervisor keeps the T07–T10 checks, reservation, Sway configuration, Home handshake and ten-second session deadline. “Desktop session ready” still describes Sway and Home. After sending Home its Active reply, the supervisor attempts one optional `workspace-shell` launch. It reuses the validated display name and verifies a **new** connection to the same unreaped Sway child. Both clients share the [launch and retirement code](../crates/desktop-session/src/start/client.rs).
+
+The [shell supervisor](../crates/desktop-session/src/start/shell.rs) starts a separate two-second deadline immediately before spawn. Its control descriptor joins the existing signal, request and Home wait. Home actions and Foot requests remain available during startup. The first frame callback on any live surface permits one Ready message. The supervisor checks the deadline and child status and replies Active. The wait then has no timer. A frame callback establishes protocol progress only.
+
+The [client](../crates/workspace-shell/src/main.rs) binds the compositor, shared memory, outputs and zwlr_layer_shell_v1. Each new output gets a bottom-layer surface up to eight concurrent surfaces. An empty input region, no keyboard interactivity and zero exclusive zone leave input and window geometry alone. The initial commit has no buffer. SCTK acknowledges each configure serial before dispatch. After the first configure, the client attaches a transparent 1×1 ARGB8888 buffer, damages that pixel and requests one frame callback. Each attachment has an independent buffer object backed by the same immutable slot. SCTK destroys the object on release. Suggested dimensions never control allocation. Scale, transform and repeated configure events require no new pixels.
+
+One thread dispatches queued events before blocking on Wayland and the private channel. Output removal or layer closure retires that role before the surface. With no surfaces the client waits for new outputs. It never recreates a closed layer on a timer. Missing initial output or callback expires the startup deadline.
+
+An unavailable executable, unverified display, missing protocol, early exit, timeout, unexpected command or later shell loss produces a diagnostic. The supervisor retires only the optional child and keeps Home, terminals and independent Sway exit bindings. There is no restart. Loss of required Home or Sway follows T10 recovery. An inability to confirm child ownership or reaping requires controlled cleanup.
+
+On exit the supervisor stops accepting requests and sends Shutdown to the shell, including during startup. The client drops its surfaces and pool, flushes teardown requests and closes descriptors on return. Connection loss also releases local resources. A child blocked in registry discovery may need escalation. Each graphical child gets 200 ms for graceful shutdown, then 200 ms after targeted TERM and 200 ms after targeted KILL. Only an unreaped direct child can be signalled. Escalation during fallback is retained as a cleanup error for session exit. Final cleanup also covers Home, Foot, Sway, private files and reservation as before.
+
 ## Development tooling
 
 `tools/workspace-benchmark` is a separate, manually invoked development executable. It reads Linux counters during a bounded window, writes local evidence and exits. Neither package depends on the other. The production CLI never starts the observer.

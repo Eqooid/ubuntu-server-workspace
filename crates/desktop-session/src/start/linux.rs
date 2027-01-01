@@ -7,6 +7,7 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command};
+use std::time::Instant;
 use std::{io, ptr};
 
 const SIGHUP: i32 = 1;
@@ -158,17 +159,33 @@ pub(super) fn wait(
     signals: &OwnedFd,
     requests: &impl AsRawFd,
     home: &impl AsRawFd,
+    shell: Option<&std::os::unix::net::UnixDatagram>,
+    deadline: Option<Instant>,
 ) -> io::Result<()> {
-    let mut fds = [signals.as_raw_fd(), requests.as_raw_fd(), home.as_raw_fd()].map(|fd| PollFd {
+    // poll ignores negative descriptors. Only shell startup needs a timer.
+    let timeout = deadline.map_or(-1, |end| {
+        end.saturating_duration_since(Instant::now())
+            .as_millis()
+            .saturating_add(1)
+            .min(i32::MAX as u128) as i32
+    });
+    let mut fds = [
+        signals.as_raw_fd(),
+        requests.as_raw_fd(),
+        home.as_raw_fd(),
+        shell.map_or(-1, AsRawFd::as_raw_fd),
+    ]
+    .map(|fd| PollFd {
         fd,
         events: 1,
         revents: 0, // POLLIN
     });
     // SAFETY: the array is writable for fds.len() entries.
-    if unsafe { poll(fds.as_mut_ptr(), fds.len(), -1) } < 0 {
+    if unsafe { poll(fds.as_mut_ptr(), fds.len(), timeout) } < 0 {
         return Err(io::Error::last_os_error());
     }
-    if fds.iter().any(|fd| fd.revents & !1 != 0) {
+    // The optional client's receive/status check handles its own failures.
+    if fds[..3].iter().any(|fd| fd.revents & !1 != 0) {
         return Err(io::ErrorKind::BrokenPipe.into());
     }
     Ok(())

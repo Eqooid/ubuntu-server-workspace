@@ -20,7 +20,7 @@ For the private Developer Preview, follow the [native Debian build and verificat
 
 ## Workflow and local verification
 
-Read [the specification](PROJECT_MASTER_SPECIFICATION.md) and [agent instructions](../AGENTS.md). Confirm scope and expected behavior. The default build selects the application in `crates/desktop-session`. Use `--workspace` to include Workspace Home and the independent development tool in `tools/workspace-benchmark`. Run these commands from the virtual workspace root.
+Read [the specification](PROJECT_MASTER_SPECIFICATION.md) and [agent instructions](../AGENTS.md). Confirm scope and expected behavior. The default build selects the application in `crates/desktop-session`. Use `--workspace` to include Workspace Home, Workspace Shell and the independent development tool in `tools/workspace-benchmark`. Run these commands from the virtual workspace root.
 
 ```sh
 cargo build --release --locked
@@ -159,6 +159,31 @@ Integer buffer scaling uses the compositor's scale. Fractional output may resamp
 ### Outstanding qualification
 
 Check the [T05 decision and NV01 obligations](SWAY_EXPERIMENT.md) before relying on graphical behavior. Run the relevant native checks under separate authorization when a task depends on unresolved hardware behavior. All NV01 items are required before final release qualification. T11 and the existing release gates still apply.
+
+### T13 Desktop Shell Foundation
+
+The owner authorized T13 implementation for the 0.2.0 roadmap. The workspace version and installed 0.1.0 preview stay unchanged. See [lifecycle](ARCHITECTURE.md#t13-desktop-shell-foundation), [dependency decision](DEPENDENCY_REVIEW.md#t13-workspace-shell) and [performance limits](PERFORMANCE.md#t13-shell-foundation).
+
+Run the workspace checks above. For focused Linux verification use `cargo test --locked -p desktop-session --bin desktop-session start::` and `cargo test --locked -p workspace-shell`. The latter drives the actual child through anonymous sockets. It checks wire ordering, configure acknowledgement, release, idle traffic, hotplug, role closure, invalid messages and disconnection. No compositor or graphical login is required. Run `python3 -B -m unittest discover -s tools/workspace-benchmark/native` for the existing analysis and console tests.
+
+**Headless verification on 2027-01-01.** Ubuntu 24.04.1 under WSL2, x86_64 GNU, stable Rust 1.101.0 and the cached T10 build prerequisites. Formatting, warning-denied Clippy and 95 locked Rust tests passed. The five shell integration tests include intentional disconnections that can print a broken pipe diagnostic. All 12 Python analysis and console tests passed. The existing 0.1.0 archive initially failed a byte comparison against the Windows CRLF checkout. All four package tests passed with Git's LF copies of the unchanged installation guide and changelog. No package was rebuilt or installed.
+
+**Native smoke procedure after independent review and separate authorization**
+
+1. Build with `cargo build --locked --release -p desktop-session -p workspace-home -p workspace-shell`. Keep the three binaries from one revision in a fresh trusted directory outside installed paths. Verify ownership, permissions and exact paths. Never run either client directly.
+2. At the active physical console as an ordinary user, record the revision, VT, original shell PID, terminal settings, output scale and a harmless independent workload. Keep recovery access available. Run the development supervisor by absolute path with `check` then `start`. Never start through SSH.
+3. Confirm the development process paths and parentage, Home focus, unchanged usable output area and no unexpected shell exit or timeout diagnostic. Verify pointer and keyboard controls, Foot launch and close, Super+H, Super+T and Home exit. Observe settled frame requests separately. A live process alone cannot verify rendering.
+4. In separate runs use a fresh trusted directory with only the matching supervisor and Home to verify fallback. Exercise both independent Sway exit shortcuts, cancellation with a disposable terminal and confirmed exit after saving work. Verify that fallback preserves terminal use. Reserve deliberate child loss and exceptional recovery for separately approved cases.
+5. Record stderr and exit status, original terminal settings and shell, restored console, reservation reuse, private state and surviving children immediately and after 60 seconds. Confirm unrelated work and recovery access remain available. Record missing evidence explicitly.
+
+**Specification §§15–16 review.** The [shared Rust tokens](../crates/workspace-shell/src/lib.rs) provide dark and light semantic colors, type scales, local font fallbacks, spacing, borders, focus, outline icons and dimensions including the future 32 px panel. Dark shell overrides apply to their mapped roles. Home retains its preview palette. Tests check selected text and indicator contrast against four backgrounds in both themes. Future visible components still require adjacent-pair, keyboard, pointer, scaling and accessibility checks.
+
+1. Native Wayland is used. Physical appearance awaits review.
+2. Home remains the only project window. The transparent layer verifies protocol progress without taking input or space.
+3. No visible layout, typography, control or state changed. The tokens follow §15.
+4. The layer uses one pixel. No text renderer, decoration or animation is needed.
+5. Runtime compliance is unknown until measured. The fixture checks a brief static interval only.
+6. No dashboard patterns or design exceptions were introduced.
 
 ## Code and dependency review
 

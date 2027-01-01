@@ -4,7 +4,7 @@
 
 **0.1.0 — Developer Preview.** The owner conditionally accepted the installed preview for private local use. Public release remains on hold. See the [release review](docs/RELEASE.md) and [changelog](CHANGELOG.md).
 
-**Planned 0.2.0 — Desktop Shell Experience.** [Master specification v1.1](docs/PROJECT_MASTER_SPECIFICATION.md) defines the [shell requirements](docs/PROJECT_MASTER_SPECIFICATION.md#24-desktop-shell-experience) and [T13–T22 roadmap](docs/PROJECT_MASTER_SPECIFICATION.md#202-planned-milestones-for-020). Each milestone needs separate approval. The instructions below cover 0.1.0.
+**0.2.0 development — Desktop Shell Experience.** [Master specification v1.1](docs/PROJECT_MASTER_SPECIFICATION.md) defines the [shell requirements](docs/PROJECT_MASTER_SPECIFICATION.md#24-desktop-shell-experience) and [T13–T22 roadmap](docs/PROJECT_MASTER_SPECIFICATION.md#202-planned-milestones-for-020). The [T13 foundation](docs/ARCHITECTURE.md#t13-desktop-shell-foundation) adds an optional, transparent Layer Shell client to development builds. Home still opens automatically. Each later milestone needs separate approval. The installation instructions cover 0.1.0.
 
 ## Quick start
 
@@ -25,12 +25,12 @@ Use **Super+Enter** for a terminal and **Super+H** for Home. Save work before **
 
 ## Developer builds
 
-Use [the package build procedure](docs/RELEASE.md#build-and-inspect) for `./scripts/build-deb.sh`. For source development see [prerequisites](docs/DEVELOPMENT.md). The default `cargo build --release --locked` builds just the CLI. Build both production executables together and keep them side by side in a trusted directory.
+The [package build procedure](docs/RELEASE.md#build-and-inspect) covers the preview pair. For source development see [prerequisites](docs/DEVELOPMENT.md). The default `cargo build --release --locked` builds just the CLI. Keep the three matching T13 binaries together in a separate trusted directory. See [validation and fallback](docs/DEVELOPMENT.md#t13-desktop-shell-foundation).
 
 ```sh
 cargo build --workspace --locked
 cargo build --workspace --release --locked
-cargo build --release --locked -p desktop-session -p workspace-home
+cargo build --release --locked -p desktop-session -p workspace-home -p workspace-shell
 ./target/release/desktop-session
 ./target/release/desktop-session --version
 ./target/release/desktop-session check

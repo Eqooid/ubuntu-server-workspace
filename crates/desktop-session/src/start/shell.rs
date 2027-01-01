@@ -1,0 +1,120 @@
+//! Optional shell. Home remains usable throughout the handshake and fallback.
+use super::{
+    client::{self, Client},
+    linux, terminal,
+};
+use desktop_session::{Message, NO_LAYER_SHELL};
+use std::io::Write;
+use std::os::unix::net::UnixDatagram;
+use std::path::Path;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+const STARTUP: Duration = Duration::from_secs(2);
+pub(super) const FALLBACK: &str = "Continuing with Workspace Home.";
+
+pub(super) fn command(launcher: &Path, uid: u32) -> Result<Command, &'static str> {
+    client::command(launcher, uid, "workspace-shell")
+        .map_err(|_| "Workspace Shell missing or untrusted. Check the matching build.")
+}
+
+#[derive(Default)]
+pub(super) struct Shell {
+    client: Option<Client>,
+    deadline: Option<Instant>,
+    escalated: bool,
+}
+
+impl Shell {
+    pub fn start(
+        &mut self,
+        command: Result<Command, &'static str>,
+        socket: &Path,
+        display: &str,
+        pid: u32,
+        uid: u32,
+        signals: &linux::Signals,
+    ) -> Result<(), &'static str> {
+        let command = command?;
+        let name = terminal::display(display.as_bytes()).ok_or("Invalid shell display.")?;
+        let stream = terminal::connect(socket, name, pid, uid)
+            .map_err(|_| "Cannot verify Sway's display for Workspace Shell.")?;
+        let deadline = Instant::now() + STARTUP;
+        self.client = Some(
+            Client::spawn(command, stream, signals)
+                .map_err(|_| "Cannot launch Workspace Shell. Check the matching build.")?,
+        );
+        self.deadline = Some(deadline);
+        Ok(())
+    }
+
+    pub fn socket(&self) -> Option<&UnixDatagram> {
+        self.client.as_ref().map(|c| c.channel.socket())
+    }
+
+    pub fn deadline(&self) -> Option<Instant> {
+        self.deadline
+    }
+
+    fn check(&mut self) -> Result<(), &'static str> {
+        let Some(client) = self.client.as_mut() else {
+            return Ok(());
+        };
+        if let Some(status) = client
+            .child
+            .try_wait()
+            .map_err(|_| "Cannot inspect Workspace Shell.")?
+        {
+            return Err(if status.code() == Some(NO_LAYER_SHELL.into()) {
+                "Workspace Shell requires zwlr_layer_shell_v1. Check the Sway build."
+            } else if self.deadline.is_some() {
+                "Workspace Shell exited before readiness. Check the client and Wayland display."
+            } else {
+                "Workspace Shell exited unexpectedly. Check the client and Wayland display."
+            });
+        }
+        if self.deadline.is_some_and(|end| Instant::now() >= end) {
+            return Err("Workspace Shell readiness timed out. Check the connected output.");
+        }
+        match client.channel.receive() {
+            Ok(Some(Message::Ready)) if self.deadline.is_some() => {
+                self.deadline = None;
+                client
+                    .channel
+                    .send(Message::Active)
+                    .map_err(|_| "Cannot acknowledge Workspace Shell readiness.")
+            }
+            Ok(None) => Ok(()),
+            _ => Err("Workspace Shell protocol failure. Check the matching build."),
+        }
+    }
+
+    pub fn update(&mut self, err: &mut impl Write) -> Result<(), &'static str> {
+        if let Err(reason) = self.check() {
+            let _ = writeln!(err, "{reason} {FALLBACK}");
+            self.retire()?;
+        }
+        Ok(())
+    }
+
+    fn retire(&mut self) -> Result<(), &'static str> {
+        if let Some(client) = self.client.as_mut() {
+            self.escalated |= client.shutdown().map_err(
+                |_| "Cannot confirm Workspace Shell shutdown. Inspect the owned client.",
+            )?;
+            self.client = None;
+            self.deadline = None;
+        }
+        Ok(())
+    }
+
+    pub fn shutdown(&mut self) -> Result<(), &'static str> {
+        self.retire()?;
+        if std::mem::take(&mut self.escalated) {
+            return Err(
+                "Workspace Shell shutdown timed out. The owned client required termination.",
+            );
+        }
+        Ok(())
+    }
+}

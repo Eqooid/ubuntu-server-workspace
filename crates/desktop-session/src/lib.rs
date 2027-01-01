@@ -1,9 +1,12 @@
-//! Private supervisor ↔ Home protocol. One ordered datagram per operation.
+//! Private supervisor ↔ client protocol. One ordered datagram per operation.
 #![forbid(unsafe_code)]
 #![cfg(target_os = "linux")]
 
 use std::io;
 use std::os::unix::net::UnixDatagram;
+
+/// Shell exit code for a compositor without the Layer Shell global.
+pub const NO_LAYER_SHELL: u8 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]

@@ -2,6 +2,12 @@
 
 **T12 closed with conditions · 2026-12-31.** The owner verified Debian package installation on the existing native Ubuntu Server 24.04 LTS amd64 workstation and accepted the Developer Preview for private local use. Public release remains on hold. This decision grants no production certification or release waiver. See [the owner disposition](PROJECT_MASTER_SPECIFICATION.md#201-developer-preview-closure), [installation, controls and removal](INSTALLATION.md) and the [changelog](../CHANGELOG.md).
 
+## Development after the preview
+
+T13 adds an optional supervised Layer Shell client and shell design tokens in source builds. Home remains required at startup. [Review and native smoke verification](DEVELOPMENT.md#t13-desktop-shell-foundation) remain open. The preview package, version, acceptance record and release gates are unchanged. The package procedure below describes the 0.1.0 revision.
+
+The [remaining roadmap](PROJECT_MASTER_SPECIFICATION.md#202-planned-milestones-for-020) covers wallpaper (T14), panel and taskbar (T15), launcher (T16), windows and workspaces (T17), indicators (T18), session menu (T19), integration and on-demand Home (T20), performance and stability qualification (T21) and Debian packaging (T22). Each needs separate authorization.
+
 ## Readiness
 
 [Specification §23.2](PROJECT_MASTER_SPECIFICATION.md#232-v010-release-gates--p-verification-of-established-requirements) applies unchanged. The hardware reference is the [native Intel i915 laptop](PERFORMANCE.md#t11-native-qualification), one internal 1920×1080 output at scale 1. The original T12 package checks included no desktop session or physical performance trial. T11 measured source builds. The subsequent owner installation report does not establish clean-server behavior.

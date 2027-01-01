@@ -33,6 +33,26 @@ impl Drop for PrivateDir {
 }
 
 #[test]
+fn shell_uses_only_a_trusted_sibling() {
+    let PrivateDir(ref dir, uid) = PrivateDir::new();
+    let launcher = dir.join("desktop-session");
+    let client = dir.join("workspace-shell");
+    assert!(shell::command(&launcher, uid).is_err());
+    symlink("/usr/bin/true", &client).unwrap();
+    assert!(shell::command(&launcher, uid).is_err());
+    fs::remove_file(&client).unwrap();
+    File::create(&client).unwrap();
+    fs::set_permissions(&client, Permissions::from_mode(0o4755)).unwrap();
+    assert!(shell::command(&launcher, uid).is_err());
+    fs::set_permissions(&client, Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        shell::command(&launcher, uid).unwrap().get_program(),
+        client
+    );
+    fs::remove_file(client).unwrap();
+}
+
+#[test]
 fn missing_or_linked_home_is_rejected() {
     let PrivateDir(ref dir, uid) = PrivateDir::new();
     let launcher = dir.join("desktop-session");
@@ -364,6 +384,8 @@ fn simulate(root: &Path, mode: &str, socket: &Path) {
     let wayland = UnixListener::bind(&display).unwrap();
     announce();
     let mut client = wayland.accept().unwrap().0;
+    let mut shell =
+        (mode.starts_with("shell-") || mode == "windows").then(|| wayland.accept().unwrap().0);
     if !matches!(mode, "windows" | "home-actions") {
         fs::remove_file(&display).unwrap();
     }
@@ -378,6 +400,31 @@ fn simulate(root: &Path, mode: &str, socket: &Path) {
     let mut byte = [0];
     while byte[0] != b'!' {
         client.read_exact(&mut byte).unwrap();
+    }
+    if mode.starts_with("shell-") {
+        let mut shell = shell.take().unwrap();
+        if mode == "shell-pending" {
+            fs::write(root.join("phase"), "shell starting").unwrap();
+        } else if mode == "shell-ready" || mode == "shell-interrupt" {
+            // Wait until the optional child has received the supervisor's Active.
+            let mut byte = [0];
+            while byte[0] != b'!' {
+                shell.read_exact(&mut byte).unwrap();
+            }
+            if mode == "shell-interrupt" {
+                fs::write(root.join("phase"), "active").unwrap();
+            } else {
+                fs::write(root.join("exit-home"), "").unwrap();
+            }
+        } else {
+            // Home must still be active after the failed shell disconnects.
+            let mut bytes = Vec::new();
+            shell.read_to_end(&mut bytes).unwrap();
+            assert_eq!(bytes.contains(&b'!'), mode == "shell-crash");
+            fs::write(root.join("exit-home"), "").unwrap();
+        }
+        thread::sleep(Duration::from_secs(10));
+        process::exit(92);
     }
     match mode {
         "home-actions" => {
@@ -536,12 +583,21 @@ fn supervise_case(root: &Path, mode: &str) {
     let mut diagnostics = Vec::new();
     let mut home = fixture(root, "home");
     home.env("HOME_CASE", mode);
+    let shell = if mode == "shell-missing" {
+        Ok(Command::new(root.join("missing-shell")))
+    } else if mode.starts_with("shell-") || mode == "windows" {
+        let mut command = fixture(root, "shell");
+        command.env("SHELL_CASE", mode);
+        Ok(command)
+    } else {
+        shell::command(&root.join("desktop-session"), uid)
+    };
     let result = session.supervise(
         uid,
         timeout,
         &mut out,
         &mut diagnostics,
-        (home, terminal),
+        (home, shell, terminal),
         |config, ipc| {
             assert!(config.exists());
             socket = ipc.to_owned();
@@ -574,6 +630,26 @@ fn supervise_case(root: &Path, mode: &str) {
         },
     );
     let pid = session.child.as_ref().map(Child::id);
+    if mode.starts_with("shell-") {
+        let message = String::from_utf8(diagnostics.clone()).unwrap();
+        let expected = match mode {
+            "shell-crash" => "exited unexpectedly",
+            "shell-timeout" | "shell-stuck" => "readiness timed out",
+            "shell-invalid" => "protocol failure",
+            "shell-missing" => "Cannot launch",
+            "shell-protocol" => "zwlr_layer_shell_v1",
+            "shell-early" => "exited before readiness",
+            "shell-ready" | "shell-interrupt" | "shell-pending" => "",
+            _ => unreachable!(),
+        };
+        assert!(message.contains(expected), "{mode}: {message}");
+        assert_eq!(message.is_empty(), expected.is_empty());
+        assert_eq!(session.shell.socket().is_some(), expected.is_empty());
+        assert_eq!(session.shell.deadline().is_some(), mode == "shell-pending");
+        if !expected.is_empty() {
+            assert!(message.contains("Continuing with Workspace Home."));
+        }
+    }
     assert_eq!(
         session.home.is_some(),
         out.ends_with(b"Desktop session ready.\n") || matches!(mode, "home-timeout" | "home-start")
@@ -599,7 +675,16 @@ fn supervise_case(root: &Path, mode: &str) {
     );
     assert!(session.terminals.empty());
     assert!(session.home.is_none());
-    if mode != "cleanup" {
+    assert!(session.shell.socket().is_none());
+    if mode == "shell-stuck" {
+        assert!(result.is_ok());
+        assert!(
+            outcome
+                .as_ref()
+                .unwrap_err()
+                .contains("required termination")
+        );
+    } else if mode != "cleanup" {
         assert_eq!(outcome, result);
     }
     assert!(session.child.is_none());
@@ -612,6 +697,9 @@ fn supervise_case(root: &Path, mode: &str) {
     runtime::reserve(root, uid).unwrap();
     session.finish(Ok(()), &mut err).unwrap();
     let expected = match mode {
+        "shell-interrupt" | "shell-pending" => Some("SIGTERM"),
+        "shell-stuck" => Some("Workspace Shell shutdown timed out"),
+        mode if mode.starts_with("shell-") => None,
         "normal" | "windows" | "home-actions" => None,
         "home-start" => Some("Workspace Home failed"),
         "home-timeout" => Some("Workspace Home readiness timed out"),
@@ -640,22 +728,23 @@ fn supervise_case(root: &Path, mode: &str) {
     }
     assert_eq!(
         out.ends_with(b"Desktop session ready.\n"),
-        matches!(
-            mode,
-            "normal"
-                | "windows"
-                | "nonzero"
-                | "home-actions"
-                | "home-crash"
-                | "home-duplicate"
-                | "residue"
-                | "signal"
-                | "int"
-                | "term"
-                | "hup"
-                | "ignore"
-                | "cleanup"
-        ),
+        mode.starts_with("shell-")
+            || matches!(
+                mode,
+                "normal"
+                    | "windows"
+                    | "nonzero"
+                    | "home-actions"
+                    | "home-crash"
+                    | "home-duplicate"
+                    | "residue"
+                    | "signal"
+                    | "int"
+                    | "term"
+                    | "hup"
+                    | "ignore"
+                    | "cleanup"
+            ),
         "{mode}"
     );
     match mode {
@@ -724,7 +813,7 @@ fn run_case(root: &Path, mode: &str) {
     } else {
         assert!(status.success(), "{mode}: {status}");
     }
-    for path in [phase, root.join("alive")] {
+    for path in [phase, root.join("alive"), root.join("exit-home")] {
         if path.exists() {
             fs::remove_file(path).unwrap();
         }
@@ -737,6 +826,8 @@ fn simulated_compositor() {
         let root = PathBuf::from(env::var_os("T08_ROOT").unwrap());
         if mode == "home" {
             simulate_home(&env::var("HOME_CASE").unwrap());
+        } else if mode == "shell" {
+            simulate_shell(&env::var("SHELL_CASE").unwrap());
         } else if mode == "client" {
             let index = env::var("INDEX").unwrap();
             assert!(matches!(index.as_str(), "2" | "3" | "4"));
@@ -769,6 +860,42 @@ fn simulated_compositor() {
         "normal", "normal", "nonzero", "signal", "bad", "stall", "residue",
     ] {
         run_case(path, mode);
+    }
+}
+
+fn simulate_shell(mode: &str) {
+    use desktop_session::{Channel, Message::*};
+    use std::os::fd::AsFd;
+    let mut channel = Channel::new(UnixDatagram::from(
+        io::stdin().as_fd().try_clone_to_owned().unwrap(),
+    ))
+    .unwrap();
+    match mode {
+        "shell-early" => process::exit(7),
+        "shell-protocol" => process::exit(desktop_session::NO_LAYER_SHELL.into()),
+        "shell-timeout" | "shell-pending" => (),
+        "shell-invalid" => channel.send(OpenTerminal).unwrap(),
+        "shell-stuck" => {
+            linux::test::ignore_term();
+            thread::sleep(Duration::from_secs(6));
+            process::exit(91);
+        }
+        _ => channel.send(Ready).unwrap(),
+    }
+    let deadline = Instant::now() + Duration::from_secs(6);
+    loop {
+        assert!(Instant::now() < deadline);
+        match channel.receive().unwrap() {
+            Some(Active) => {
+                io::stdout().write_all(b"!\n").unwrap();
+                if mode == "shell-crash" {
+                    process::exit(7);
+                }
+            }
+            Some(Shutdown) => process::exit(0),
+            None => pause(deadline),
+            _ => panic!("unexpected shell command"),
+        }
     }
 }
 
@@ -805,6 +932,14 @@ fn simulate_home(mode: &str) {
                 continue;
             }
             io::stdout().write_all(b"!\n").unwrap();
+            if mode.starts_with("shell-") && !matches!(mode, "shell-interrupt" | "shell-pending") {
+                let marker = PathBuf::from(env::var_os("T08_ROOT").unwrap()).join("exit-home");
+                while !marker.exists() {
+                    assert!(Instant::now() < deadline);
+                    pause(deadline);
+                }
+                channel.send(RequestExit).unwrap();
+            }
         }
         if mode == "home-actions" {
             let (expected, response) = [
@@ -819,6 +954,27 @@ fn simulate_home(mode: &str) {
             channel.send(response).unwrap();
             step += 1;
         }
+    }
+}
+
+#[test]
+fn optional_shell_handshake_failures_fallback_and_cleanup() {
+    let PrivateDir(ref path, _) = PrivateDir::new();
+    let mut sentinel = Guard(sleeper().spawn().unwrap());
+    for mode in [
+        "shell-ready",
+        "shell-missing",
+        "shell-early",
+        "shell-protocol",
+        "shell-crash",
+        "shell-invalid",
+        "shell-pending",
+        "shell-stuck",
+        "shell-timeout",
+        "shell-interrupt",
+    ] {
+        run_case(path, mode);
+        assert!(sentinel.0.try_wait().unwrap().is_none());
     }
 }
 
