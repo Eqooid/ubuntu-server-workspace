@@ -35,6 +35,10 @@ impl Drop for Peer {
 
 impl Peer {
     fn launch(asset: Option<&[u8]>) -> Self {
+        Self::launch_with(asset, None)
+    }
+
+    fn launch_with(asset: Option<&[u8]>, ipc: Option<&std::path::Path>) -> Self {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let root = std::env::temp_dir().join(format!(
@@ -59,9 +63,12 @@ impl Peer {
         wire.set_read_timeout(Some(LIMIT)).unwrap();
         wire.set_write_timeout(Some(LIMIT)).unwrap();
         control.set_read_timeout(Some(LIMIT)).unwrap();
-        let child = Command::new(exe)
-            .current_dir("/")
-            .env_clear()
+        let mut command = Command::new(exe);
+        command.current_dir("/").env_clear();
+        if let Some(path) = ipc {
+            command.env("WORKSPACE_SWAY_SOCKET", path);
+        }
+        let child = command
             .stdin(OwnedFd::from(input))
             .stdout(OwnedFd::from(output))
             .spawn()
@@ -210,7 +217,10 @@ fn configured_shell() -> (Peer, u32, u32, u32, [u32; 6]) {
 }
 
 fn configured_with(asset: Option<&[u8]>, expected: Message) -> (Peer, u32, u32, u32, [u32; 6]) {
-    let mut peer = Peer::launch(asset);
+    configure(Peer::launch(asset), expected)
+}
+
+fn configure(mut peer: Peer, expected: Message) -> (Peer, u32, u32, u32, [u32; 6]) {
     peer.global(1, "wl_compositor", 6);
     peer.global(2, "wl_shm", 1);
     peer.global(3, "zwlr_layer_shell_v1", 4);
@@ -353,4 +363,110 @@ fn resize_and_scale_wait_for_release_and_use_latest_size() {
     peer.idle();
     peer.control.send(&[1, Message::Shutdown as u8]).unwrap();
     peer.exit(0);
+}
+
+#[test]
+fn panel_reservation_resize_release_ipc_loss_and_retirement() {
+    use std::os::unix::net::UnixListener;
+    if workspace_ui::Fonts::system().is_none() {
+        eprintln!("Panel test needs supported local fonts");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("panel-wire-{}", std::process::id()));
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let path = dir.join("ipc");
+    let listener = UnixListener::bind(&path).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let accept = || {
+        let end = Instant::now() + LIMIT;
+        loop {
+            if let Ok((s, _)) = listener.accept() {
+                s.set_read_timeout(Some(LIMIT)).unwrap();
+                break s;
+            }
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(5))
+        }
+    };
+    let (mut peer, _, _, _, g) =
+        configure(Peer::launch_with(None, Some(&path)), Message::ReadyGraphite);
+    let (id, op, args) = peer.request();
+    assert_eq!((id, op), (g[1], 0));
+    let surface = args[0];
+    let (id, op, args) = peer.request();
+    assert_eq!((id, op), (g[3], 0));
+    let layer = args[0];
+    assert_eq!(args[1..4], [surface, g[4], 2]);
+    assert_eq!(peer.request(), (layer, 1, vec![13]));
+    assert_eq!(peer.request(), (layer, 0, vec![0, 32]));
+    assert_eq!(peer.request(), (layer, 2, vec![32]));
+    assert_eq!(peer.request(), (surface, 6, vec![]));
+    peer.idle();
+    let mut ipc = accept();
+    let exchange = |ipc: &mut UnixStream, kind: u32, reply: &[u8]| {
+        let mut header = [0; 14];
+        ipc.read_exact(&mut header).unwrap();
+        assert_eq!(&header[..6], b"i3-ipc");
+        assert_eq!(header[10..], kind.to_ne_bytes());
+        let size = u32::from_ne_bytes(header[6..10].try_into().unwrap());
+        assert!(size <= 128);
+        ipc.read_exact(&mut vec![0; size as usize]).unwrap();
+        header[6..10].copy_from_slice(&(reply.len() as u32).to_ne_bytes());
+        ipc.write_all(&header).unwrap();
+        ipc.write_all(reply).unwrap();
+    };
+    let snapshot=br#"{"type":"root","nodes":[{"type":"output","name":"DP-1","nodes":[{"type":"workspace","id":3,"num":1,"name":"1","focused":true,"nodes":[],"floating_nodes":[]}]}]}"#;
+    let sync = |ipc: &mut UnixStream| {
+        exchange(ipc, 2, br#"{"success":true}"#);
+        exchange(ipc, 4, snapshot);
+    };
+    sync(&mut ipc);
+    peer.idle();
+    peer.event(layer, 0, &[50, 1920, 32]);
+    assert_eq!(peer.request(), (layer, 6, vec![50]));
+    let (first, _) = peer.draw(g[2], surface, 1920, 32, 1, false);
+    peer.idle();
+    peer.event(layer, 0, &[51, 1024, 32]);
+    assert_eq!(peer.request(), (layer, 6, vec![51]));
+    let (second, _) = peer.draw(g[2], surface, 1024, 32, 1, false);
+    peer.event(layer, 0, &[52, 1280, 32]);
+    assert_eq!(peer.request(), (layer, 6, vec![52]));
+    peer.idle();
+    peer.event(first, 0, &[]);
+    assert_eq!(peer.request(), (first, 0, vec![]));
+    let (third, _) = peer.draw(g[2], surface, 1280, 32, 1, false);
+    for buffer in [second, third] {
+        peer.event(buffer, 0, &[]);
+        assert_eq!(peer.request(), (buffer, 0, vec![]));
+    }
+    for scale in [2, 1] {
+        peer.event(surface, 2, &[scale]); // preferred_buffer_scale
+        let (buffer, _) = peer.draw(g[2], surface, 1280, 32, scale, false);
+        peer.event(buffer, 0, &[]);
+        assert_eq!(peer.request(), (buffer, 0, vec![]));
+        peer.event(surface, 2, &[scale]);
+        peer.idle();
+    }
+    peer.idle();
+    drop(ipc);
+    let (lost, _) = peer.draw(g[2], surface, 1280, 32, 1, false);
+    let mut retry = accept();
+    sync(&mut retry);
+    let (restored, _) = peer.draw(g[2], surface, 1280, 32, 1, false);
+    for buffer in [lost, restored] {
+        peer.event(buffer, 0, &[]);
+        assert_eq!(peer.request(), (buffer, 0, vec![]));
+    }
+    drop(retry);
+    peer.draw(g[2], surface, 1280, 32, 1, false);
+    peer.idle();
+    assert!(listener.accept().is_err());
+    peer.event(layer, 1, &[]);
+    assert_eq!(peer.request(), (layer, 7, vec![]));
+    assert_eq!(peer.request(), (surface, 0, vec![]));
+    peer.idle();
+    peer.control.send(&[1, Message::Shutdown as u8]).unwrap();
+    peer.exit(0);
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
 }

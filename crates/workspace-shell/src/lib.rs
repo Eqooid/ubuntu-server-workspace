@@ -128,7 +128,14 @@ fn text_and_focus_contrast_on_shell_surfaces() {
         };
         0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
     }
-    for bg in [SURFACE_DESKTOP, SURFACE_PANEL, SURFACE_MENU, ACTION_HOVER] {
+    for bg in [
+        SURFACE_DESKTOP,
+        SURFACE_PANEL,
+        SURFACE_MENU,
+        ACTION_HOVER,
+        ACTION_PRESSED,
+        ACTION_SELECTED,
+    ] {
         for (fg, min) in [
             (TEXT_PRIMARY, 7.0),
             (TEXT_SECONDARY, 4.5),

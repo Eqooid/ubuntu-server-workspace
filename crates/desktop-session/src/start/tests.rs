@@ -152,6 +152,11 @@ fn launch_uses_only_the_embedded_config_and_selected_environment() {
     assert!(!text.lines().any(|s| s.trim_start().starts_with("exec ")));
     assert!(text.contains("set $terminal exec /usr/bin/printenv WAYLAND_DISPLAY"));
     assert_eq!(text.matches("mode confirm;").count(), 2);
+    assert_eq!(
+        text.matches("bindsym --no-repeat Mod4+F6 nop workspace-panel")
+            .count(),
+        2
+    );
     assert!(text.contains("bindsym Escape mode work;"));
     assert!(text.contains("bindsym Mod4+t workspace number 2"));
     assert!(text.contains(r#"for_window [app_id="^org\.eqooid\.WorkspaceHome$"] floating enable"#));

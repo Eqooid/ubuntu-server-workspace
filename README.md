@@ -82,6 +82,8 @@ APT supplies `/usr/bin/foot`. See the [upstream package behavior](docs/DEPENDENC
 
 Each request opens a separate interactive shell in your home directory. Home floats on workspace 1. Terminals tile on workspace 2. Closing the last terminal returns to Home. If opening fails, check Home's feedback and the launcher's stderr on the original VT, which may be hidden until exit. Check the package and permissions, then retry the shortcut. The launcher never installs packages or restarts a failed terminal automatically.
 
+**Development builds with the [T15 panel](docs/ARCHITECTURE.md#t15-top-panel-and-taskbar).** Click a workspace on the left or a window in the current workspace. The underline marks the active item. A small square marks an occupied workspace. Use `>` to page through a crowded region. **Super+F6** enters panel navigation. Use Left, Right or Tab, then Enter or Space to focus the selection. Escape cancels. If window information is unavailable, use the original shortcuts above.
+
 **Save work before leaving.** Confirmed exit, interruption or a compositor crash can close every session terminal and hang up its shell and jobs. Keep independent server workloads outside these terminals.
 
 The embedded [Sway configuration](crates/desktop-session/src/start/sway.conf) and [Foot configuration](crates/desktop-session/src/start/foot.ini) use private runtime copies. Startup leaves persistent user and system configuration alone.

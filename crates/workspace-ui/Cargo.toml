@@ -1,0 +1,9 @@
+[package]
+name = "workspace-ui"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+skrifa = { version = "0.50", default-features = false, features = ["std"] }
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }

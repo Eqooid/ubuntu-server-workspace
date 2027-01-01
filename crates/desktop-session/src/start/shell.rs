@@ -35,7 +35,10 @@ impl Shell {
         uid: u32,
         signals: &linux::Signals,
     ) -> Result<(), &'static str> {
-        let command = command?;
+        let mut command = command?;
+        // Only the optional shell gets the private endpoint. It checks every
+        // IPC peer against the independently verified Wayland stream.
+        command.env("WORKSPACE_SWAY_SOCKET", socket);
         let name = terminal::display(display.as_bytes()).ok_or("Invalid shell display.")?;
         let stream = terminal::connect(socket, name, pid, uid)
             .map_err(|_| "Cannot verify Sway's display for Workspace Shell.")?;

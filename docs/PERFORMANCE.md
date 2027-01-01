@@ -409,3 +409,29 @@ The observed client PSS difference was below the 12 MiB investigation threshold.
 | 2560×1440 | 14.06 | Fill |
 | 3440×1440 | 18.90 | Fit with graphite sides |
 | 3840×2160 | 31.64 | Fill |
+
+## T15 Top Panel and Taskbar
+
+Development comparison on 2027-01-01 in Ubuntu WSL2, x86_64 GNU, stable Rust 1.101.0. Rebuilt an archive of main at 84fe169 and the T15 workspace with the same locked release command, compiler and GNU linker. Values are executable file bytes. The PNG remains separate.
+
+| Binary | T14 | T15 | Change |
+|---|---:|---:|---:|
+| workspace-shell | 1,483,592 | 2,891,880 | +1,408,288 |
+| desktop-session | 699,872 | 699,872 | 0 |
+| workspace-home | 2,768,904 | 2,769,984 | +1,080 |
+| workspace-benchmark | 743,328 | 743,328 | 0 |
+
+The shell change includes input handling, text and graphics, JSON parsing and the panel. The CLI still has no registry dependencies. These figures do not isolate an individual crate.
+
+Three paired launches used the same 1920x1080 Pixel Horizon asset in private directories and a simulated Wayland peer. For T15 a simulated IPC peer supplied one workspace with floating Home. No real seat or application was running. After the first wallpaper callback and panel commit where applicable, wait 120 ms with no new wire traffic and read the release client's smaps_rollup Pss and status VmHWM. Release the buffers and check for another 120 ms of idle traffic.
+
+| Shell counter, KiB | T14 samples | T15 samples |
+|---|---|---|
+| PSS | 1123, 1131, 1108 | 2880, 2859, 2855 |
+| Peak RSS | 15328, 15384, 15324 | 16064, 16028, 16140 |
+
+Median client PSS rose from 1123 to 2859 KiB (+1736 KiB, about 1.70 MiB). The peer retained the backing files after the client unmapped them. The wallpaper remained 8,294,400 bytes. The additional panel buffer measured 245,760 bytes. No new draws followed release in those intervals.
+
+Calculated panel storage is four bytes per physical pixel, aligned to 64 bytes per slot. At 1920 logical pixels wide and scale two, one 3840x64 buffer needs 983,040 bytes. Two panel slots can overlap until release. The shell keeps reusable font outlines and builds fresh immutable buffers on changes. No continuous frame callbacks or idle refresh timer.
+
+The fixture excludes Sway, real input, GPU and service costs. It cannot establish physical composition, full desktop memory, idle CPU or the 130/150/170 MiB goals. Retain the 15 MiB shell investigation threshold and T21 accounting requirements.

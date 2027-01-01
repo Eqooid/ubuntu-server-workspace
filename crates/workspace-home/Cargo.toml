@@ -9,7 +9,7 @@ light = []
 
 [dependencies]
 desktop-session = { path = "../desktop-session" }
-skrifa = { version = "0.50", default-features = false, features = ["std"] }
+workspace-ui = { path = "../workspace-ui" }
 rustix = { version = "1", default-features = false, features = ["std", "event"] }
 smithay-client-toolkit = { version = "0.21.1", default-features = false, features = ["xkbcommon"] }
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }

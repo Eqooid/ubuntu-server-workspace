@@ -1,13 +1,8 @@
 //! Paint opaque BGRA directly into a released wl_shm canvas.
 use crate::ui::{Button, Layout, MIN, Rect, Ui};
-use skrifa::{
-    FontRef, MetadataProvider,
-    instance::Size as Em,
-    outline::{DrawSettings, OutlinePen},
-};
-use std::fs::File;
-use std::io::Read;
-use tiny_skia::{Color, Paint, PathBuilder, PixmapMut, Stroke, Transform};
+use tiny_skia::{Paint, PathBuilder, PixmapMut, Stroke, Transform};
+pub use workspace_ui::Fonts;
+use workspace_ui::{Text, color};
 
 #[derive(Clone, Copy)]
 pub struct Size {
@@ -37,116 +32,6 @@ impl Size {
     }
     pub fn layout(self, confirm: bool) -> Layout {
         Layout::new(self.width, self.height, confirm)
-    }
-}
-
-pub struct Fonts {
-    body: Face,
-    heading: Face,
-    mono: Face,
-}
-
-// Keep one reusable outline per printable ASCII character. Store in
-// logical em units with the vertical axis pointing down, like the canvas.
-struct Face {
-    glyphs: Vec<(f32, Option<tiny_skia::Path>)>,
-    baseline: f32,
-}
-
-struct Pen(PathBuilder);
-
-impl OutlinePen for Pen {
-    fn move_to(&mut self, x: f32, y: f32) {
-        self.0.move_to(x, -y);
-    }
-    fn line_to(&mut self, x: f32, y: f32) {
-        self.0.line_to(x, -y);
-    }
-    fn quad_to(&mut self, a: f32, b: f32, x: f32, y: f32) {
-        self.0.quad_to(a, -b, x, -y);
-    }
-    fn curve_to(&mut self, a: f32, b: f32, c: f32, d: f32, x: f32, y: f32) {
-        self.0.cubic_to(a, -b, c, -d, x, -y);
-    }
-    fn close(&mut self) {
-        self.0.close();
-    }
-}
-
-fn load(paths: &[&str], weight: f32) -> Option<Face> {
-    paths.iter().find_map(|name| {
-        let file = File::open(format!("/usr/share/fonts/{name}")).ok()?;
-        let mut bytes = Vec::new();
-        const LIMIT: u64 = 4 * 1024 * 1024;
-        file.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
-        if bytes.len() as u64 > LIMIT {
-            return None;
-        }
-        let font = FontRef::new(&bytes).ok()?;
-        let cmap = font.charmap();
-        let location = font.axes().location([("wght", weight)]);
-        let em = Em::new(64.);
-        let metrics = font.metrics(em, &location);
-        let widths = font.glyph_metrics(em, &location);
-        let outlines = font.outline_glyphs();
-        let mut glyphs = Vec::with_capacity(95);
-        for ch in ' '..='~' {
-            let id = cmap.map(ch)?;
-            let mut pen = Pen(PathBuilder::new());
-            outlines
-                .get(id)?
-                .draw(DrawSettings::unhinted(em, &location), &mut pen)
-                .ok()?;
-            if pen.0.len() > 4096 {
-                return None;
-            }
-            let path = pen.0.finish();
-            if ch != ' ' && path.is_none() {
-                return None;
-            }
-            glyphs.push((widths.advance_width(id)?, path));
-        }
-        Some(Face {
-            glyphs,
-            baseline: (metrics.ascent + metrics.descent) / 2.,
-        })
-    })
-}
-
-impl Fonts {
-    pub fn system() -> Option<Self> {
-        let variable = "truetype/inter-vf/Inter.var.ttf";
-        Some(Self {
-            body: load(
-                &[
-                    variable,
-                    "opentype/inter/Inter-Regular.otf",
-                    "truetype/inter/Inter-Regular.ttf",
-                    "truetype/dejavu/DejaVuSans.ttf",
-                    "truetype/liberation2/LiberationSans-Regular.ttf",
-                ],
-                400.,
-            )?,
-            heading: load(
-                &[
-                    variable,
-                    "opentype/inter/Inter-SemiBold.otf",
-                    "truetype/inter/Inter-SemiBold.ttf",
-                    "truetype/dejavu/DejaVuSans-Bold.ttf",
-                    "truetype/liberation2/LiberationSans-Bold.ttf",
-                ],
-                600.,
-            )?,
-            mono: load(
-                &[
-                    "truetype/jetbrains-mono/JetBrainsMono-Regular.ttf",
-                    "truetype/jetbrainsmono/JetBrainsMono-Regular.ttf",
-                    "truetype/dejavu/DejaVuSansMono.ttf",
-                    "truetype/liberation2/LiberationMono-Regular.ttf",
-                ],
-                400.,
-            )?,
-        })
     }
 }
 
@@ -188,10 +73,6 @@ const LIGHT: Theme = Theme {
     pressed: 0xe1e7ec,
 };
 const PRIMARY: [u32; 3] = [0x38668c, 0x305a7c, 0x294c68];
-
-fn color(rgb: u32) -> Color {
-    Color::from_rgba8(rgb as u8, (rgb >> 8) as u8, (rgb >> 16) as u8, 255)
-}
 
 struct Canvas<'a> {
     image: PixmapMut<'a>,
@@ -283,44 +164,12 @@ impl Canvas<'_> {
             Style::Body => (&self.fonts.body, 13),
             Style::Mono => (&self.fonts.mono, 13),
         };
-        let scale = (px * self.scale) as f32 / 64.;
-        let glyph = |ch: char| {
-            &font.glyphs[if (' '..='~').contains(&ch) {
-                ch as usize - 32
-            } else {
-                31
-            }]
-        };
-        let advance = |ch| glyph(ch).0 * scale;
-        let width = label.chars().map(advance).sum::<f32>();
-        let limit = (available.abs() * self.scale) as f32;
-        let mut pen = (x * self.scale) as f32;
-        if available < 0 {
-            pen -= width.min(limit);
+        Text {
+            face: font,
+            px,
+            scale: self.scale,
         }
-        let end = pen + limit;
-        let baseline = ((center * self.scale) as f32 + font.baseline * scale).round();
-        let mut paint = Paint::default();
-        paint.set_color(color(rgb));
-        let mut draw = |ch, at: f32| {
-            if let Some(path) = &glyph(ch).1 {
-                let matrix = Transform::from_scale(scale, scale).post_translate(at, baseline);
-                self.image
-                    .fill_path(path, &paint, tiny_skia::FillRule::Winding, matrix, None);
-            }
-        };
-        for ch in label.chars() {
-            let step = advance(ch);
-            if width > limit && pen + step + 3. * advance('.') > end {
-                for _ in 0..3 {
-                    draw('.', pen);
-                    pen += advance('.');
-                }
-                break;
-            }
-            draw(ch, pen);
-            pen += step;
-        }
+        .draw(&mut self.image, label, rgb, x, center, available);
     }
 
     fn button(&mut self, r: Rect, button: Button, ui: &Ui) {
@@ -533,7 +382,6 @@ mod tests {
             eprintln!("No supported system fonts");
             return;
         };
-        assert!(load(&["missing-font"], 400.).is_none());
         let mut ui = Ui::default();
         ui.focused = true;
         for (w, h, s) in [(640, 420, 1), (360, 320, 1), (640, 420, 2)] {

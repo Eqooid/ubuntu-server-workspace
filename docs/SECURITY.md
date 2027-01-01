@@ -56,6 +56,16 @@ Resolve the fixed filename relative to the running executable. Standard Cargo `t
 
 Accept 1 byte through 4 MiB of input, cap decoder allocations separately at 4 MiB and check dimensions before reserving RGB storage. Only static, opaque, non-interlaced RGB8 up to 4096 per axis and 4,194,304 pixels is supported. Check CRCs, Adler-32 and completion through IEND. Ignore text and ICC profiles. Missing, unreadable, untrusted, corrupt or unsupported files yield solid `#171B20` without retries. A checked output buffer is limited to 8192 per axis and 40 MiB. A shared-memory creation failure follows the optional shell failure path to Home.
 
+### T15 panel boundary
+
+T15 extends the T13 environment only for the optional shell. The supervisor supplies its private absolute IPC path as WORKSPACE_SWAY_SOCKET. The shell checks socket type and owner, connects nonblocking and compares PID, UID and GID from SO_PEERCRED with the supervisor-verified Wayland stream before writing anything. No ambient SWAYSOCK lookup, listener, helper, logging of labels or process ownership inference. The trusted account and parent directory assumptions still apply.
+
+Require the native i3-ipc header, expected reply or subscribed event kind and 1 byte through 2 MiB of JSON. Use the parser's recursion limit and cap tree descent at 32, workspaces at 256 and container traversal at 4096 tracked IDs. Reject duplicate, nonpositive or out-of-range IDs. Replace control and directional formatting characters. Bound workspace names, application identifiers and titles to 48, 64 and 256 Unicode scalar values before adding ellipses. Render as plain text only. The shared font cache covers printable ASCII and substitutes a question mark for other glyphs.
+
+Recheck a selection in a fresh tree. Only a canonical decimal workspace number or an exact positive con_id enters a fixed focus operation. Occupied named workspaces use a view ID. Empty nonnumeric workspaces cannot be selected by name. A close between verification and command execution can still cause a command to fail. Never replay it. No command can close a window or terminate an application.
+
+Limit dispatch to 32 messages per turn. A partial frame or outstanding reply has a two-second deadline. On errors clear the model, hit map, pending selection and keyboard focus. Allow one reconnect per shell lifetime with the same peer checks, new subscription and fresh snapshot. Otherwise show unavailable information. Missing fonts, unsupported geometry (below 160 logical pixels wide, above 8192 physical pixels wide or outside integer scales 1 through 4) or a failed panel buffer disable the panel while leaving the wallpaper available. Shell loss keeps the T13 fallback. No independent restart loop.
+
 ## Controls required for later tasks
 
 - Reject privileged graphical startup. Preserve device permissions. Launch fixed executables with structured arguments and avoid arbitrary shell evaluation.

@@ -1,7 +1,15 @@
 //! Optional, supervised Layer Shell client. No ambient display discovery.
 #![forbid(unsafe_code)]
 
+mod input;
+mod ipc;
+mod model;
+mod panel;
 mod wallpaper;
+use ipc::{Endpoint, Link};
+use panel::Panel;
+use workspace_shell::PANEL_HEIGHT;
+use workspace_ui::Fonts;
 
 use desktop_session::{Channel, Message, NO_LAYER_SHELL};
 use rustix::event::{PollFd, PollFlags, poll};
@@ -14,6 +22,7 @@ use smithay_client_toolkit::{
         backend::WaylandError,
         globals::registry_queue_init,
         protocol::{
+            wl_keyboard::WlKeyboard,
             wl_output::{Transform, WlOutput},
             wl_shm::Format,
             wl_surface::WlSurface,
@@ -21,10 +30,12 @@ use smithay_client_toolkit::{
     },
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
+    seat::{SeatState, pointer::ThemedPointer},
     shell::{
         WaylandSurface,
         wlr_layer::{
-            Anchor, Layer, LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure,
+            Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
+            LayerSurfaceConfigure,
         },
     },
     shm::{
@@ -65,6 +76,14 @@ fn run() -> Result<ExitCode> {
     let display = UnixStream::from(io::stdout().as_fd().try_clone_to_owned()?);
     display.peer_addr()?;
     let mut channel = Channel::new(control)?;
+    let endpoint = std::env::var_os("WORKSPACE_SWAY_SOCKET").and_then(|path| {
+        Some(Endpoint {
+            path: path.into(),
+            peer: rustix::net::sockopt::socket_peercred(&display).ok()?,
+        })
+    });
+    let mut link = None;
+    let mut retry = true;
     let conn = Connection::from_socket(display)?;
     // The supervisor's deadline covers even the initial registry round trip.
     let (globals, mut queue) = registry_queue_init::<Shell>(&conn)?;
@@ -83,6 +102,15 @@ fn run() -> Result<ExitCode> {
         layers,
         shm,
         surfaces: Vec::new(),
+        seats: SeatState::new(&globals, &qh),
+        keyboard: None,
+        entered: false,
+        refocus: false,
+        pointer: None,
+        panel: Panel::default(),
+        bar: None,
+        fonts: None,
+        pending: vec![],
     };
     let mut ready = false;
     let mut active = false;
@@ -96,11 +124,63 @@ fn run() -> Result<ExitCode> {
                 queue.flush()?;
                 return Ok(ExitCode::SUCCESS);
             }
-            Some(Message::Active) if ready && !active => active = true,
+            Some(Message::Active) if ready && !active => {
+                active = true;
+                if let Some(address) = &endpoint {
+                    shell.fonts = Fonts::system();
+                    if shell.fonts.is_some() {
+                        shell.open_panel(&qh);
+                        link = address.connect().ok();
+                        if link.is_none() {
+                            link = address.connect().ok();
+                            retry = false
+                        }
+                    }
+                }
+            }
             Some(_) => return Err("Unexpected supervisor message".into()),
             None => {}
         }
+        if let Some(ipc) = &mut link {
+            // Wayland and IPC are independent streams. Wait for keyboard
+            // leave before checking a target against application focus.
+            if std::mem::take(&mut shell.refocus) {
+                ipc.invalidate()
+            }
+            let action = if shell.entered || ipc.busy() {
+                None
+            } else {
+                shell.panel.request.take()
+            };
+            if ipc.update(action).is_err() {
+                shell.panel.set(None);
+                shell.panel.reset();
+                link = if std::mem::take(&mut retry) {
+                    endpoint.as_ref().and_then(|ep| ep.connect().ok())
+                } else {
+                    None
+                };
+            } else {
+                if let Some(model) = ipc.snapshot.take() {
+                    shell.panel.set(Some(model))
+                }
+                if std::mem::take(&mut ipc.toggle)
+                    && shell.keyboard.is_some()
+                    && shell
+                        .bar
+                        .as_ref()
+                        .is_some_and(|bar| bar.surface.committed.is_some())
+                {
+                    shell.panel.toggle();
+                }
+            }
+        }
         shell.draw(&qh, &mut busy, &mut graphite)?;
+        if shell.draw_panel().is_err() {
+            shell.close_panel();
+            shell.fonts = None;
+            link = None;
+        }
         if !ready && shell.surfaces.iter().any(|s| s.presented) {
             channel.send(if graphite {
                 Message::ReadyGraphite
@@ -110,20 +190,30 @@ fn run() -> Result<ExitCode> {
             ready = true;
         }
         queue.flush()?;
+        if !shell.entered
+            && shell.panel.request.is_some()
+            && link.as_ref().is_some_and(|l| !l.busy())
+        {
+            continue;
+        }
         let Some(guard) = queue.prepare_read() else {
             continue;
         };
-        let mut fds = [
+        let mut fds = vec![
             PollFd::new(&conn, PollFlags::IN),
             PollFd::new(channel.socket(), PollFlags::IN),
         ];
-        match poll(&mut fds, None) {
+        if let Some(ipc) = &link {
+            fds.push(PollFd::new(&ipc.stream, PollFlags::IN))
+        }
+        let timeout = link.as_ref().and_then(Link::timeout);
+        match poll(&mut fds, timeout.as_ref()) {
             Err(rustix::io::Errno::INTR) => continue,
             result => {
                 result?;
             }
         }
-        if fds.iter().any(|fd| {
+        if fds[..2].iter().any(|fd| {
             fd.revents()
                 .intersects(PollFlags::ERR | PollFlags::HUP | PollFlags::NVAL)
         }) {
@@ -148,6 +238,20 @@ struct Shell {
     shm: Shm,
     input: Region,
     surfaces: Vec<Surface>,
+    seats: SeatState,
+    keyboard: Option<WlKeyboard>,
+    entered: bool,
+    refocus: bool,
+    pointer: Option<ThemedPointer>,
+    panel: Panel,
+    bar: Option<Bar>,
+    fonts: Option<Fonts>,
+    pending: Vec<Slot>,
+}
+
+struct Bar {
+    surface: Surface,
+    interactive: bool,
 }
 
 struct Surface {
@@ -187,6 +291,89 @@ impl Size {
 }
 
 impl Shell {
+    fn open_panel(&mut self, qh: &QueueHandle<Self>) {
+        if self.fonts.is_none() || self.bar.is_some() {
+            return;
+        }
+        let Some(background) = self.surfaces.first() else {
+            return;
+        };
+        let layer = self.layers.create_layer_surface(
+            qh,
+            self.compositor.create_surface(qh),
+            Layer::Top,
+            Some("workspace-panel"),
+            Some(&background.output),
+        );
+        layer.set_anchor(Anchor::TOP | Anchor::LEFT | Anchor::RIGHT);
+        layer.set_size(0, PANEL_HEIGHT.into());
+        layer.set_exclusive_zone(PANEL_HEIGHT.into());
+        layer.commit();
+        self.bar = Some(Bar {
+            interactive: false,
+            surface: Surface {
+                output: background.output.clone(),
+                scale: background.scale,
+                layer,
+                configured: None,
+                committed: None,
+                presented: false,
+            },
+        });
+        self.panel.reset();
+    }
+
+    fn close_panel(&mut self) {
+        self.bar = None;
+        self.entered = false;
+        self.panel.reset();
+    }
+
+    fn draw_panel(&mut self) -> Result<()> {
+        self.pending.retain(Slot::has_active_buffers);
+        let Some(bar) = &mut self.bar else {
+            return Ok(());
+        };
+        let surface = &mut bar.surface;
+        let wl = surface.layer.wl_surface();
+        let interactive = self.panel.focus.is_some();
+        if interactive != bar.interactive {
+            surface.layer.set_keyboard_interactivity(if interactive {
+                KeyboardInteractivity::Exclusive
+            } else {
+                KeyboardInteractivity::None
+            });
+            surface.layer.commit();
+            bar.interactive = interactive;
+        }
+        let Some((width, _)) = surface.configured else {
+            return Ok(());
+        };
+        let scale = if wl.version() >= 3 { surface.scale } else { 1 };
+        let size = Size::new((width, PANEL_HEIGHT.into()), scale)
+            .filter(|_| width >= 160)
+            .filter(|_| (1..=4).contains(&scale))
+            .ok_or("Unsupported panel size")?;
+        if self.pending.len() >= 2 || (!self.panel.dirty && surface.committed == Some(size)) {
+            return Ok(());
+        }
+        let mut pool = SlotPool::new(size.bytes.next_multiple_of(64), &self.shm)?;
+        let (buffer, canvas) =
+            pool.create_buffer(size.width, size.height, size.width * 4, Format::Xrgb8888)?;
+        self.panel
+            .paint(canvas, size, self.fonts.as_ref().ok_or("No panel fonts")?)
+            .ok_or("Invalid panel canvas")?;
+        if wl.version() >= 3 {
+            wl.set_buffer_scale(scale)
+        }
+        buffer.attach_to(wl)?;
+        wl.damage(0, 0, width as i32, PANEL_HEIGHT.into());
+        surface.layer.commit();
+        surface.committed = Some(size);
+        self.pending.push(buffer.slot());
+        Ok(())
+    }
+
     fn draw(
         &mut self,
         qh: &QueueHandle<Self>,
@@ -277,24 +464,41 @@ impl OutputHandler for Shell {
             committed: None,
             presented: false,
         });
+        self.open_panel(qh);
     }
 
     fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, output: WlOutput) {
-        if let Some(info) = self.outputs.info(&output)
-            && let Some(surface) = self.surfaces.iter_mut().find(|s| s.output == output)
-        {
-            surface.scale = info.scale_factor;
+        if let Some(info) = self.outputs.info(&output) {
+            for surface in self
+                .surfaces
+                .iter_mut()
+                .chain(self.bar.iter_mut().map(|b| &mut b.surface))
+                .filter(|s| s.output == output)
+            {
+                surface.scale = info.scale_factor;
+            }
         }
     }
 
-    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, output: WlOutput) {
+    fn output_destroyed(&mut self, _: &Connection, qh: &QueueHandle<Self>, output: WlOutput) {
         self.surfaces.retain(|s| s.output != output);
+        if self
+            .bar
+            .as_ref()
+            .is_some_and(|b| b.surface.output == output)
+        {
+            self.close_panel()
+        }
+        self.open_panel(qh);
     }
 }
 
 impl LayerShellHandler for Shell {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
         self.surfaces.retain(|s| &s.layer != layer);
+        if self.bar.as_ref().is_some_and(|b| &b.surface.layer == layer) {
+            self.close_panel()
+        }
     }
 
     fn configure(
@@ -306,6 +510,14 @@ impl LayerShellHandler for Shell {
         _: u32,
     ) {
         // SCTK acknowledges every serial before this callback.
+        if let Some(bar) = &mut self.bar
+            && &bar.surface.layer == layer
+        {
+            if bar.surface.configured.map(|v| v.0) != Some(configure.new_size.0) {
+                self.panel.reset()
+            }
+            bar.surface.configured = Some(configure.new_size);
+        }
         if let Some(surface) = self.surfaces.iter_mut().find(|s| &s.layer == layer) {
             surface.configured = Some(configure.new_size);
         }
@@ -336,6 +548,11 @@ impl CompositorHandler for Shell {
             .find(|s| s.layer.wl_surface() == wl)
         {
             surface.scale = scale;
+        }
+        if let Some(bar) = &mut self.bar
+            && bar.surface.layer.wl_surface() == wl
+        {
+            bar.surface.scale = scale
         }
     }
     fn transform_changed(
@@ -373,7 +590,7 @@ impl ProvidesRegistryState for Shell {
     fn registry(&mut self) -> &mut RegistryState {
         &mut self.registry
     }
-    registry_handlers![OutputState,];
+    registry_handlers![OutputState, SeatState,];
 }
 delegate_registry!(Shell);
 delegate_dispatch2!(Shell);
@@ -393,3 +610,6 @@ fn bounded_physical_buffer_dimensions() {
         assert_eq!(Size::new((w, h), s), None);
     }
 }
+
+#[cfg(test)]
+mod fixtures;

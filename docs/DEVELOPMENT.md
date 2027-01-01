@@ -206,6 +206,30 @@ Original and repository copy are 1672×941, opaque RGB8, 1,443,736 bytes. Verify
 5. The fixture covers static behavior and a client memory comparison. Full §13 verification remains open.
 6. No dashboard patterns or visual exceptions were introduced.
 
+### T15 Top Panel and Taskbar
+
+Run the workspace checks above with the T10 build prerequisites. Use `cargo test --locked -p workspace-shell` for layout, IPC, input and wire fixtures. They cover the approved wallpaper and fallback, a real child with private Wayland and IPC peers, subscription races, focus identity, empty spaces, title changes, buffer release, reconnect and retirement. The panel wire test needs local fonts. Layout fixtures use logical widths for 1024x768, 1280x720, 1366x768, 1920x1080, 2560x1440, 3440x1440 and 3840x2160 at 100, 125, 150, 175 and 200 percent plus narrower stress cases. Only width affects horizontal layout.
+
+For offline review set PANEL_PREVIEW_DIR to an existing private directory and run `cargo test --locked -p workspace-shell offline_panel`. The actual CPU renderer emits six simulated BGRA strips, each 32 rows high. Narrow is 480 wide and the others 1920. Combine with the T10 Home fixture and T14 wallpaper pixels for composition review. The simulated terminal interiors and title bars do not exercise Foot or Sway. Keep Home hostname data and all preview files local.
+
+**Headless verification on 2027-01-01.** All 111 locked Rust tests, 12 Python regressions and four archive checks passed on Ubuntu WSL2 with stable Rust 1.101.0. Archive checks used the existing 0.1.0 file and LF documentation from the main archive. A separate simulated seat drove the release binary through binding events, keyboard interactivity on and off and a pointer click. The peer observed the expected con_id focus command. Home strip bytes matched the release shared-memory capture. No real compositor, seat or physical workstation was exercised.
+
+**Native validation requires separate authorization.** Use the matching development triplet, private assets and T13 console procedure above. Keep the installed preview unchanged.
+
+1. At 1920x1080 and 100 percent verify one panel above tiled Foot and floating Home. Inspect the usable area, top edge, cursor and wallpaper. Verify the lack of panel redraws at rest.
+2. Open several terminals, change titles and close one. Check click targets, duplicate labels, active marks and title clearing on an empty workspace. Hover while typing. Enter with Super+F6, traverse in both directions, activate a specific view and confirm Escape returns typing to the original application.
+3. Check Super+H, Super+T, both terminal chords, work mode shortcuts, exit confirmation, cancellation and independent exits. Verify Home returns after the last terminal.
+4. Exercise output changes and supported scales. Check narrow paging, pointer alignment, focus visibility, fallback fonts and contrast. Verify reserved area reclamation when the panel closes and original console restoration on exit. Record missing counters or platform gaps separately.
+
+**Visual review under specification sections 15 and 16**
+
+1. The native strip uses the graphite panel surface, compact local type and square navigation tabs.
+2. Workspace labels select spaces. Occupancy marks, application text, titles and container IDs identify targets. Chevrons expose overflow.
+3. Underlines, pressed edges and keyboard rings distinguish state. Contrast checks include selected, pressed and hovered surfaces. Physical fractional scaling, accessible technology integration and non-ASCII shaping remain unverified or unavailable.
+4. Duplicate titles equal to the application name are omitted. Future controls consume no space.
+5. [Client measurements](PERFORMANCE.md#t15-top-panel-and-taskbar) cover isolated development only. Desktop qualification remains open.
+6. No decoration, dashboard, bottom dock or design exception was added.
+
 ## Code and dependency review
 
 Write clear English and idiomatic safe Rust. Keep parsing separate from I/O, return expected errors explicitly and avoid panics on external input. Use native arguments, escape diagnostics and keep changes focused.
