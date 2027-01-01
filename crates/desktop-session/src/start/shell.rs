@@ -56,7 +56,7 @@ impl Shell {
         self.deadline
     }
 
-    fn check(&mut self) -> Result<(), &'static str> {
+    fn check(&mut self, err: &mut impl Write) -> Result<(), &'static str> {
         let Some(client) = self.client.as_mut() else {
             return Ok(());
         };
@@ -77,7 +77,15 @@ impl Shell {
             return Err("Workspace Shell readiness timed out. Check the connected output.");
         }
         match client.channel.receive() {
-            Ok(Some(Message::Ready)) if self.deadline.is_some() => {
+            Ok(Some(status @ (Message::Ready | Message::ReadyGraphite)))
+                if self.deadline.is_some() =>
+            {
+                if status == Message::ReadyGraphite {
+                    let _ = writeln!(
+                        err,
+                        "Wallpaper unavailable. Using graphite. Check the local PNG and permissions."
+                    );
+                }
                 self.deadline = None;
                 client
                     .channel
@@ -90,7 +98,7 @@ impl Shell {
     }
 
     pub fn update(&mut self, err: &mut impl Write) -> Result<(), &'static str> {
-        if let Err(reason) = self.check() {
+        if let Err(reason) = self.check(err) {
             let _ = writeln!(err, "{reason} {FALLBACK}");
             self.retire()?;
         }

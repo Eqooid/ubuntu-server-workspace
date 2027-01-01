@@ -2,17 +2,21 @@
 #![forbid(unsafe_code)]
 
 use desktop_session::{Message, NO_LAYER_SHELL};
+use std::fs;
 use std::io::{Read, Write};
+use std::os::unix::fs::DirBuilderExt;
 use std::os::{
     fd::OwnedFd,
     unix::net::{UnixDatagram, UnixStream},
 };
+use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 const LIMIT: Duration = Duration::from_secs(3);
 
 struct Peer {
+    root: PathBuf,
     child: Child,
     wire: UnixStream,
     control: UnixDatagram,
@@ -25,23 +29,45 @@ impl Drop for Peer {
             let _ = self.child.kill();
             let _ = self.child.wait();
         }
+        fs::remove_dir_all(&self.root).unwrap();
     }
 }
 
 impl Peer {
-    fn launch() -> Self {
+    fn launch(asset: Option<&[u8]>) -> Self {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "workspace-shell-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        let exe = root.join("workspace-shell");
+        fs::copy(env!("CARGO_BIN_EXE_workspace-shell"), &exe).unwrap();
+        if let Some(bytes) = asset {
+            let dir = root.join("assets/wallpapers");
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&dir)
+                .unwrap();
+            fs::write(dir.join("pixel-horizon-steel-blue.png"), bytes).unwrap();
+        }
         let (control, input) = UnixDatagram::pair().unwrap();
         let (wire, output) = UnixStream::pair().unwrap();
         wire.set_read_timeout(Some(LIMIT)).unwrap();
         wire.set_write_timeout(Some(LIMIT)).unwrap();
         control.set_read_timeout(Some(LIMIT)).unwrap();
-        let child = Command::new(env!("CARGO_BIN_EXE_workspace-shell"))
+        let child = Command::new(exe)
+            .current_dir("/")
             .env_clear()
             .stdin(OwnedFd::from(input))
             .stdout(OwnedFd::from(output))
             .spawn()
             .unwrap();
         let mut peer = Self {
+            root,
             child,
             wire,
             control,
@@ -122,6 +148,37 @@ impl Peer {
         ));
         self.wire.set_read_timeout(Some(LIMIT)).unwrap();
     }
+
+    fn draw(
+        &mut self,
+        shm: u32,
+        surface: u32,
+        w: u32,
+        h: u32,
+        scale: u32,
+        first: bool,
+    ) -> (u32, Option<u32>) {
+        let (id, op, args) = self.request();
+        assert_eq!((id, op), (shm, 0));
+        let pool = args[0];
+        let (width, height) = (w * scale, h * scale);
+        assert_eq!(args[1], (width * height * 4).next_multiple_of(64));
+        let (id, op, args) = self.request();
+        assert_eq!((id, op), (pool, 0));
+        let buffer = args[0];
+        assert_eq!(args[1..], [0, width, height, width * 4, 1]);
+        assert_eq!(self.request(), (surface, 8, vec![scale]));
+        assert_eq!(self.request(), (surface, 1, vec![buffer, 0, 0]));
+        assert_eq!(self.request(), (surface, 2, vec![0, 0, w, h]));
+        let callback = first.then(|| {
+            let (id, op, args) = self.request();
+            assert_eq!((id, op), (surface, 3));
+            args[0]
+        });
+        assert_eq!(self.request(), (surface, 6, vec![]));
+        assert_eq!(self.request(), (pool, 1, vec![]));
+        (buffer, callback)
+    }
 }
 
 #[test]
@@ -140,23 +197,27 @@ fn rejects_direct_invocation_and_arguments() {
 
 #[test]
 fn missing_layer_shell_and_disconnected_registry_fail() {
-    let mut peer = Peer::launch();
+    let mut peer = Peer::launch(None);
     peer.sync();
     peer.exit(NO_LAYER_SHELL.into());
-    let mut peer = Peer::launch();
+    let mut peer = Peer::launch(None);
     peer.wire.shutdown(std::net::Shutdown::Both).unwrap();
     peer.exit(1);
 }
 
 fn configured_shell() -> (Peer, u32, u32, u32, [u32; 6]) {
-    let mut peer = Peer::launch();
+    configured_with(None, Message::ReadyGraphite)
+}
+
+fn configured_with(asset: Option<&[u8]>, expected: Message) -> (Peer, u32, u32, u32, [u32; 6]) {
+    let mut peer = Peer::launch(asset);
     peer.global(1, "wl_compositor", 6);
     peer.global(2, "wl_shm", 1);
     peer.global(3, "zwlr_layer_shell_v1", 4);
     peer.global(4, "wl_output", 4);
     peer.sync();
     let mut globals = [0; 6];
-    let (mut pool, mut region, mut surface, mut layer) = (0, 0, 0, 0);
+    let (mut region, mut surface, mut layer) = (0, 0, 0);
     let mut empty_input = false;
     for _ in 0..24 {
         let (id, op, args) = peer.request();
@@ -168,47 +229,38 @@ fn configured_shell() -> (Peer, u32, u32, u32, [u32; 6]) {
                     peer.event(globals[4], 2, &[]);
                 } // wl_output.done
             }
-            (id, 0) if id == globals[2] => {
-                pool = args[0];
-                assert_eq!(args[1], 64);
-            }
             (id, 1) if id == globals[1] => region = args[0],
             (id, 0) if id == globals[1] => surface = args[0],
             (id, 0) if id == globals[3] => {
                 layer = args[0];
-                assert_eq!(args[1..4], [surface, globals[4], 1]);
+                assert_eq!(args[1..4], [surface, globals[4], 0]);
             }
             (id, 5) if id == surface => empty_input = args == [region],
-            (id, 0) if id == layer => assert_eq!(args, [1, 1]),
-            (id, 1) if id == layer => assert_eq!(args, [5]),
+            (id, 0) if id == layer => assert_eq!(args, [0, 0]),
+            (id, 1) if id == layer => assert_eq!(args, [15]),
+            (id, 2) if id == layer => assert_eq!(args, [u32::MAX]),
             (id, 6) if id == surface => break,
             _ => panic!("unexpected initial request {id} {op}"),
         }
     }
-    assert!(empty_input && region != 0 && layer != 0 && pool != 0);
+    assert!(empty_input && region != 0 && layer != 0);
     peer.idle();
-    peer.event(layer, 0, &[42, u32::MAX, 0]);
+    peer.event(layer, 0, &[41, u32::MAX, 0]);
+    assert_eq!(peer.request(), (layer, 6, vec![41]));
+    peer.idle();
+    peer.event(layer, 0, &[42, 320, 180]);
     assert_eq!(peer.request(), (layer, 6, vec![42])); // ack_configure
-    let (id, op, args) = peer.request();
-    assert_eq!((id, op), (pool, 0));
-    let buffer = args[0];
-    assert_eq!(args[1..], [0, 1, 1, 4, 0]);
-    assert_eq!(peer.request(), (surface, 1, vec![buffer, 0, 0]));
-    assert_eq!(peer.request(), (surface, 2, vec![0, 0, 1, 1]));
-    let (id, op, args) = peer.request();
-    assert_eq!((id, op), (surface, 3));
-    let callback = args[0];
-    assert_eq!(peer.request(), (surface, 6, vec![]));
+    let (buffer, callback) = peer.draw(globals[2], surface, 320, 180, 1, true);
     peer.control.set_nonblocking(true).unwrap();
     assert_eq!(
         peer.control.recv(&mut [0; 3]).unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
     );
     peer.control.set_nonblocking(false).unwrap();
-    peer.event(callback, 0, &[123]);
+    peer.event(callback.unwrap(), 0, &[123]);
     let mut ready = [0; 3];
     assert_eq!(peer.control.recv(&mut ready).unwrap(), 2);
-    assert_eq!(ready[..2], [0, Message::Ready as u8]);
+    assert_eq!(ready[..2], [0, expected as u8]);
     peer.control.send(&[0, Message::Active as u8]).unwrap();
     (peer, layer, surface, buffer, globals)
 }
@@ -241,7 +293,13 @@ fn layer_close_retires_the_role_before_the_surface() {
 #[test]
 fn configure_commit_frame_release_idle_hotplug_and_shutdown() {
     let (mut peer, layer, surface, buffer, globals) = configured_shell();
-    peer.event(layer, 0, &[43, 1, 1]);
+    // Split the duplicate configure across reads. A partial message must
+    // neither retire the shell nor trigger an allocation.
+    peer.wire.write_all(&layer.to_ne_bytes()).unwrap();
+    peer.idle();
+    for word in [20u32 << 16, 43, 320, 180] {
+        peer.wire.write_all(&word.to_ne_bytes()).unwrap();
+    }
     assert_eq!(peer.request(), (layer, 6, vec![43]));
     peer.idle();
     peer.event(buffer, 0, &[]);
@@ -258,6 +316,41 @@ fn configure_commit_frame_release_idle_hotplug_and_shutdown() {
     let (id, op, args) = peer.request();
     assert_eq!((id, op), (globals[1], 0));
     assert_ne!(args[0], surface);
+    peer.control.send(&[1, Message::Shutdown as u8]).unwrap();
+    peer.exit(0);
+}
+
+#[test]
+fn offline_asset_and_corrupt_fallback_both_settle() {
+    let png = include_bytes!("../../../assets/wallpapers/pixel-horizon-steel-blue.png");
+    for (asset, status) in [
+        (&png[..], Message::Ready),
+        (&png[..100], Message::ReadyGraphite),
+    ] {
+        let (mut peer, ..) = configured_with(Some(asset), status);
+        peer.idle();
+        peer.control.send(&[1, Message::Shutdown as u8]).unwrap();
+        peer.exit(0);
+    }
+}
+
+#[test]
+fn resize_and_scale_wait_for_release_and_use_latest_size() {
+    let (mut peer, layer, surface, buffer, globals) = configured_shell();
+    peer.event(globals[4], 3, &[2]);
+    peer.event(globals[4], 2, &[]);
+    let (second, _) = peer.draw(globals[2], surface, 320, 180, 2, false);
+    for (serial, w) in [(44, 500), (45, 600)] {
+        peer.event(layer, 0, &[serial, w, 400]);
+        assert_eq!(peer.request(), (layer, 6, vec![serial]));
+        peer.idle();
+    }
+    peer.event(buffer, 0, &[]);
+    assert_eq!(peer.request(), (buffer, 0, vec![]));
+    peer.draw(globals[2], surface, 600, 400, 2, false);
+    peer.event(second, 0, &[]);
+    assert_eq!(peer.request(), (second, 0, vec![]));
+    peer.idle();
     peer.control.send(&[1, Message::Shutdown as u8]).unwrap();
     peer.exit(0);
 }

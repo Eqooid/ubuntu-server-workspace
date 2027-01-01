@@ -405,7 +405,7 @@ fn simulate(root: &Path, mode: &str, socket: &Path) {
         let mut shell = shell.take().unwrap();
         if mode == "shell-pending" {
             fs::write(root.join("phase"), "shell starting").unwrap();
-        } else if mode == "shell-ready" || mode == "shell-interrupt" {
+        } else if matches!(mode, "shell-ready" | "shell-interrupt" | "shell-graphite") {
             // Wait until the optional child has received the supervisor's Active.
             let mut byte = [0];
             while byte[0] != b'!' {
@@ -639,14 +639,16 @@ fn supervise_case(root: &Path, mode: &str) {
             "shell-missing" => "Cannot launch",
             "shell-protocol" => "zwlr_layer_shell_v1",
             "shell-early" => "exited before readiness",
+            "shell-graphite" => "Using graphite",
             "shell-ready" | "shell-interrupt" | "shell-pending" => "",
             _ => unreachable!(),
         };
         assert!(message.contains(expected), "{mode}: {message}");
         assert_eq!(message.is_empty(), expected.is_empty());
-        assert_eq!(session.shell.socket().is_some(), expected.is_empty());
+        let running = expected.is_empty() || mode == "shell-graphite";
+        assert_eq!(session.shell.socket().is_some(), running);
         assert_eq!(session.shell.deadline().is_some(), mode == "shell-pending");
-        if !expected.is_empty() {
+        if !running {
             assert!(message.contains("Continuing with Workspace Home."));
         }
     }
@@ -875,6 +877,7 @@ fn simulate_shell(mode: &str) {
         "shell-protocol" => process::exit(desktop_session::NO_LAYER_SHELL.into()),
         "shell-timeout" | "shell-pending" => (),
         "shell-invalid" => channel.send(OpenTerminal).unwrap(),
+        "shell-graphite" => channel.send(ReadyGraphite).unwrap(),
         "shell-stuck" => {
             linux::test::ignore_term();
             thread::sleep(Duration::from_secs(6));
@@ -963,6 +966,7 @@ fn optional_shell_handshake_failures_fallback_and_cleanup() {
     let mut sentinel = Guard(sleeper().spawn().unwrap());
     for mode in [
         "shell-ready",
+        "shell-graphite",
         "shell-missing",
         "shell-early",
         "shell-protocol",

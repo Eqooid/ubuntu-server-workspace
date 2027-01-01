@@ -48,6 +48,14 @@ The T10 selection rules also cover the fixed name `workspace-shell`. The install
 
 The optional child inherits a second independently peer-verified Wayland stream on stdout and its own unnamed datagram endpoint on stdin. It makes no environment-based display lookup, opens no listener and receives no Sway IPC path. The only accepted client message is one Ready during startup. Replies are Active once and Shutdown at any stage. Home operations on this channel trigger fallback. Exit code 3 identifies a missing Layer Shell protocol. The supervisor discards client stderr and reports fixed messages. Output names, display paths and protocol text never become commands. The shell selects no input devices and starts no processes.
 
+### T14 wallpaper
+
+The only new startup status is ReadyGraphite, accepted instead of Ready once under the same deadline. It triggers one fixed supervisor diagnostic and the same Active reply. No error strings or paths cross the channel. If a later resize encounters an invalid asset after readiness, the shell silently falls back for that and subsequent draws. Restart the session after restoring the trusted asset.
+
+Resolve the fixed filename relative to the running executable. Standard Cargo `target/debug` and `target/release` builds use the project asset tree. Other development directories use `assets/wallpapers/` beside the binaries. The private installed shell path selects only `/usr/share/ubuntu-server-workspace/wallpapers/` for future packaging. Never consult the current directory, environment, network or another installation. Protect the entire development tree including its ancestors. The asset directories and file must belong to root or the development executable owner, with no group or other write bits. Installed assets require root ownership. Reject directory links, open the file nonblocking without following its final symlink and check the opened regular file. As with development binaries this assumes trusted ancestors and no hostile same-user replacement.
+
+Accept 1 byte through 4 MiB of input, cap decoder allocations separately at 4 MiB and check dimensions before reserving RGB storage. Only static, opaque, non-interlaced RGB8 up to 4096 per axis and 4,194,304 pixels is supported. Check CRCs, Adler-32 and completion through IEND. Ignore text and ICC profiles. Missing, unreadable, untrusted, corrupt or unsupported files yield solid `#171B20` without retries. A checked output buffer is limited to 8192 per axis and 40 MiB. A shared-memory creation failure follows the optional shell failure path to Home.
+
 ## Controls required for later tasks
 
 - Reject privileged graphical startup. Preserve device permissions. Launch fixed executables with structured arguments and avoid arbitrary shell evaluation.

@@ -4,7 +4,7 @@
 
 **0.1.0 — Developer Preview.** The owner conditionally accepted the installed preview for private local use. Public release remains on hold. See the [release review](docs/RELEASE.md) and [changelog](CHANGELOG.md).
 
-**0.2.0 development — Desktop Shell Experience.** [Master specification v1.1](docs/PROJECT_MASTER_SPECIFICATION.md) defines the [shell requirements](docs/PROJECT_MASTER_SPECIFICATION.md#24-desktop-shell-experience) and [T13–T22 roadmap](docs/PROJECT_MASTER_SPECIFICATION.md#202-planned-milestones-for-020). The [T13 foundation](docs/ARCHITECTURE.md#t13-desktop-shell-foundation) adds an optional, transparent Layer Shell client to development builds. Home still opens automatically. Each later milestone needs separate approval. The installation instructions cover 0.1.0.
+**0.2.0 development — Desktop Shell Experience.** [Master specification v1.1](docs/PROJECT_MASTER_SPECIFICATION.md) defines the [shell requirements](docs/PROJECT_MASTER_SPECIFICATION.md#24-desktop-shell-experience) and [T13–T22 roadmap](docs/PROJECT_MASTER_SPECIFICATION.md#202-planned-milestones-for-020). The optional [T14 background](docs/ARCHITECTURE.md#t14-desktop-background) displays Pixel Horizon — Steel Blue Edition offline, with a solid graphite fallback. Home still opens automatically. Each later milestone needs separate approval. The installation instructions cover 0.1.0.
 
 ## Quick start
 
@@ -25,7 +25,7 @@ Use **Super+Enter** for a terminal and **Super+H** for Home. Save work before **
 
 ## Developer builds
 
-The [package build procedure](docs/RELEASE.md#build-and-inspect) covers the preview pair. For source development see [prerequisites](docs/DEVELOPMENT.md). The default `cargo build --release --locked` builds just the CLI. Keep the three matching T13 binaries together in a separate trusted directory. See [validation and fallback](docs/DEVELOPMENT.md#t13-desktop-shell-foundation).
+The [package build procedure](docs/RELEASE.md#build-and-inspect) covers the preview pair. For source development see [prerequisites](docs/DEVELOPMENT.md). The default `cargo build --release --locked` builds just the CLI. Keep the three matching binaries and the `assets/wallpapers/` tree together in a separate trusted directory. See [validation and fallback](docs/DEVELOPMENT.md#t14-desktop-background).
 
 ```sh
 cargo build --workspace --locked

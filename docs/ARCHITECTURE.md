@@ -75,6 +75,18 @@ An unavailable executable, unverified display, missing protocol, early exit, tim
 
 On exit the supervisor stops accepting requests and sends Shutdown to the shell, including during startup. The client drops its surfaces and pool, flushes teardown requests and closes descriptors on return. Connection loss also releases local resources. A child blocked in registry discovery may need escalation. Each graphical child gets 200 ms for graceful shutdown, then 200 ms after targeted TERM and 200 ms after targeted KILL. Only an unreaped direct child can be signalled. Escalation during fallback is retained as a cleanup error for session exit. Final cleanup also covers Home, Foot, Sway, private files and reservation as before.
 
+## T14 Desktop Background
+
+T14 replaces the T13 transparent pixel in the same optional process. The [shell](../crates/workspace-shell/src/main.rs) creates one Background role per output (up to eight), anchored on all four edges with zero requested width and height. Exclusive zone −1 extends behind future reserved areas without reserving any space. The empty input region and default keyboard interactivity of None keep pointer and focus with other surfaces. Home remains required. Foot, Sway bindings and session ownership are unchanged.
+
+After the initial empty commit, SCTK acknowledges every configure. The latest positive logical dimensions and integer scale determine the physical XRGB8888 size. A new configuration or scale that changes that tuple triggers a render. The compositor handles rotation and fractional resampling. One initial frame callback per surface establishes progress. Output removal and layer closure retire the role and surface. Shutdown uses the T13 control path.
+
+The [renderer](../crates/workspace-shell/src/wallpaper.rs) decodes once per batch of changed outputs. It samples pixel centers with nearest neighbour directly into shared memory and releases temporary RGB data before sleeping. A later resize or hotplug may require a fresh decode. Duplicate configurations, callbacks and releases alone never redraw. There is no file monitor, animation, helper process or idle timer.
+
+Use one centered scale and round the raster bounds. Fill when at least 90% of each source dimension remains visible, limiting the crop to about 5% per edge. Otherwise fit the full image and fill margins with Background `#171B20`. The threshold keeps the cat, sun and tall tower visible on 16:10 and preserves the water on ultrawide displays. Nearest neighbour preserves the source palette. At noninteger ratios individual pixel runs can differ by one pixel.
+
+Each commit uses a fresh immutable slot. The shell drops its local mapping immediately and SCTK defers buffer destruction until release. At most two outstanding slots per surface and sixteen overall include pending releases after hot removal. If both are busy, only the latest requested size waits. Unsupported output sizes leave the previous commit in place or wait for a valid first configure under the existing startup deadline. See [limits](SECURITY.md#t14-wallpaper) and [memory observations](PERFORMANCE.md#t14-desktop-background).
+
 ## Development tooling
 
 `tools/workspace-benchmark` is a separate, manually invoked development executable. It reads Linux counters during a bounded window, writes local evidence and exits. Neither package depends on the other. The production CLI never starts the observer.
