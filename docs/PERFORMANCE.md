@@ -382,3 +382,30 @@ The optional process adds Wayland connection and protocol state, one thread and 
 The simulated peer verified that duplicate configure and buffer release caused no further frame requests in brief static checks. This leaves physical frame activity, startup, shutdown, CPU, GPU and PSS unmeasured. The fixture cannot establish performance qualification.
 
 Retain [§13](PROJECT_MASTER_SPECIFICATION.md#13-performance-budget). Investigate shell idle PSS above 15 MiB. Development targets for desktop, desktop with terminal and desktop with Home and terminal are ≤130, ≤150 and ≤170 MiB respectively. Home is mandatory at T13 and wallpaper and panel are absent. T21 must measure the complete session with attributable services and retain the strict per-trial limits below 300,000,000 bytes and below 1% of one logical CPU, zero surviving owned processes and no unnecessary continuous redraws.
+
+## T14 Desktop Background
+
+**Measured on 2027-01-01.** Ubuntu WSL2, stable Rust 1.101.0, x86_64 GNU, locked workspace release build. The separate 1,443,736-byte PNG is excluded from executable sizes.
+
+| Executable | T13 bytes | T14 bytes | Change |
+|---|---:|---:|---:|
+| workspace-shell | 1,292,064 | 1,483,592 | +191,528 |
+| desktop-session | 698,992 | 699,872 | +880 |
+| workspace-home | 2,768,912 | 2,768,904 | −8 |
+| workspace-benchmark | 743,328 | 743,328 | 0 |
+
+An isolated socket peer configured the release shell at 1920×1080, acknowledged its first frame and held the shared memory descriptor. After 120 ms without new traffic, a single matched observation from `/proc/PID/smaps_rollup` gave 1,008 KiB PSS for missing-file graphite and 1,135 KiB with the PNG (+127 KiB). Peak RSS from `VmHWM` was 10,492 and 15,352 KiB respectively. Each transferred buffer occupied 8,294,400 bytes. Another 120 ms after release produced no new drawing requests. The peer verified exact solid pixels for missing, empty, unreadable, writable-by-others, symlinked, oversized and corrupt input.
+
+The observed client PSS difference was below the 12 MiB investigation threshold. The client had already unmapped its buffer. These samples exclude compositor, GPU and service costs and cannot establish desktop attribution or idle compliance. Preserve the 15 MiB shell and 130/150/170 MiB session development targets above. Repeat the matched solid and image comparison under Sway with shared pages counted once at T21.
+
+**Calculated storage.** Each committed XRGB8888 buffer costs four bytes per physical pixel plus slot alignment to 64 bytes. Both solid and PNG paths incur this cost. During resize a second buffer can overlap the first. Temporary source RGB occupies 4.50 MiB for the approved image, plus input, decoder state and a bounded column lookup. No source raster stays cached while idle.
+
+| Physical pixels | One buffer, MiB | Placement |
+|---|---:|---|
+| 1280×720 | 3.52 | Fill |
+| 1366×768 | 4.00 | Fill |
+| 1920×1080 | 7.91 | Fill |
+| 1920×1200 | 8.79 | Fill with side crop |
+| 2560×1440 | 14.06 | Fill |
+| 3440×1440 | 18.90 | Fit with graphite sides |
+| 3840×2160 | 31.64 | Fill |

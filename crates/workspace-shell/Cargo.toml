@@ -6,5 +6,6 @@ publish = false
 
 [dependencies]
 desktop-session = { path = "../desktop-session" }
-rustix = { version = "1", default-features = false, features = ["std", "event"] }
+png = { version = "0.18.1", default-features = false }
+rustix = { version = "1", default-features = false, features = ["std", "event", "fs"] }
 smithay-client-toolkit = { version = "0.21.1", default-features = false }

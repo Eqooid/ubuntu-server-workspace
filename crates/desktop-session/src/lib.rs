@@ -25,6 +25,7 @@ pub enum Message {
     SessionError,
     TerminalError,
     Active,
+    ReadyGraphite,
 }
 
 pub struct Channel {
@@ -77,6 +78,7 @@ impl Channel {
             SessionError,
             TerminalError,
             Active,
+            ReadyGraphite,
         ];
         if len != 2 || data[0] != self.next_recv {
             return Err(io::ErrorKind::InvalidData.into());

@@ -185,6 +185,27 @@ Run the workspace checks above. For focused Linux verification use `cargo test -
 5. Runtime compliance is unknown until measured. The fixture checks a brief static interval only.
 6. No dashboard patterns or design exceptions were introduced.
 
+### T14 Desktop Background
+
+**Pixel Horizon — Steel Blue Edition** implements [§15.7](PROJECT_MASTER_SPECIFICATION.md#157-default-wallpaper-for-020) within the existing FR-13 shell, behind FR-14 Home. The owner supplied this ChatGPT-generated [original PNG](../assets/wallpapers/pixel-horizon-steel-blue.png), confirmed redistribution rights and explicitly authorized repository publication. Its embedded provenance identifies ChatGPT and gpt-image. Metadata is preserved and was not independently authenticated. The [OpenAI terms](https://openai.com/policies/terms-of-use/#content) address rights between OpenAI and the generating user. This record grants no separate downstream license and makes no exclusivity or mascot claim.
+
+Original and repository copy are 1672×941, opaque RGB8, 1,443,736 bytes. Verify with `sha256sum assets/wallpapers/pixel-horizon-steel-blue.png`. Expected SHA-256 is `261863982a9cdabde03a8287ff73ebcca1ba16eebaffdc6821ed2acbd246ef45`. The source passed chunk CRC, decompression and full decoder checks. Keep the file unchanged.
+
+**Headless development checks.** Run the workspace checks and T13 fixtures above. The shell tests stage the child in a private directory, clear its environment and start it over anonymous sockets from `/`. They exercise real PNG startup, graphite readiness, split and duplicate configure events, integer scale changes, deferred resize, release, shutdown and hotplug. A fragmented message exposed a transient WouldBlock exit during development. The event loop now waits for the remaining bytes. See [rendering](ARCHITECTURE.md#t14-desktop-background), [asset trust](SECURITY.md#t14-wallpaper), [dependency decision](DEPENDENCY_REVIEW.md#t14-static-png) and [measurements](PERFORMANCE.md#t14-desktop-background).
+
+**Results on 2027-01-01.** Ubuntu 24.04.1 WSL2, x86_64 GNU and Rust 1.101.0. Formatting, warning-denied Clippy, 102 locked Rust tests and locked debug and release builds passed. All 12 Python analysis and console tests and four archive regressions passed using the existing 0.1.0 archive and Git's LF copies of its unchanged documentation. A local peer captured the release client's shared memory for seven sizes. An independent pixel comparison checked each sample against the source or graphite margins. Generated previews remain outside version control. No package transaction or physical test was performed.
+
+**Native validation remains pending separate authorization.** Follow the T13 smoke procedure above with the three matching development binaries and the unchanged `assets/wallpapers/` tree beside them. Use an ordinary local console, offline. At 1920×1080 verify visibility behind Home and Foot, focus, pointer pass-through, unchanged work area, the cat, sun, reflections and skyline. Where supported, repeat on wide and narrow outputs at 100, 125, 150, 175 and 200 percent. Check hotplug, resolution changes and settled frame activity. Repeat with missing and corrupt assets in separate disposable copies. Expect one startup diagnostic and solid graphite with Home, Foot and exit controls intact. Record original console restoration, cleanup and outstanding issues. Keep the installed preview untouched.
+
+**Specification §§15–16 review**
+
+1. Native Layer Shell buffers preserve the source pixel artwork. Physical composition awaits review.
+2. The single background provides the approved desktop identity. Exposed margins use the same solid fallback.
+3. The seven [fixture sizes](PERFORMANCE.md#t14-desktop-background) use uniform scaling. The 1080p, 16:10 and ultrawide previews preserve the principal subjects. No focusable controls or text changed.
+4. There are no overlays, widgets, timers or extra processes to remove.
+5. The fixture covers static behavior and a client memory comparison. Full §13 verification remains open.
+6. No dashboard patterns or visual exceptions were introduced.
+
 ## Code and dependency review
 
 Write clear English and idiomatic safe Rust. Keep parsing separate from I/O, return expected errors explicitly and avoid panics on external input. Use native arguments, escape diagnostics and keep changes focused.

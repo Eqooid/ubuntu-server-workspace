@@ -1,6 +1,8 @@
 //! Optional, supervised Layer Shell client. No ambient display discovery.
 #![forbid(unsafe_code)]
 
+mod wallpaper;
+
 use desktop_session::{Channel, Message, NO_LAYER_SHELL};
 use rustix::event::{PollFd, PollFlags, poll};
 use smithay_client_toolkit::{
@@ -8,7 +10,8 @@ use smithay_client_toolkit::{
     delegate_dispatch2, delegate_registry,
     output::{OutputHandler, OutputState},
     reexports::client::{
-        Connection, QueueHandle,
+        Connection, Proxy, QueueHandle,
+        backend::WaylandError,
         globals::registry_queue_init,
         protocol::{
             wl_output::{Transform, WlOutput},
@@ -24,7 +27,10 @@ use smithay_client_toolkit::{
             Anchor, Layer, LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure,
         },
     },
-    shm::{Shm, ShmHandler, slot::SlotPool},
+    shm::{
+        Shm, ShmHandler,
+        slot::{Slot, SlotPool},
+    },
 };
 use std::{
     io,
@@ -69,13 +75,6 @@ fn run() -> Result<ExitCode> {
     };
     let compositor = CompositorState::bind(&globals, &qh)?;
     let shm = Shm::bind(&globals, &qh)?;
-    // All surfaces share one immutable transparent pixel. Each attachment
-    // gets its own wl_buffer and release event, never a writable busy canvas.
-    let mut pool = SlotPool::new(64, &shm)?;
-    let pixel = pool.new_slot(4)?;
-    pool.canvas(&pixel)
-        .ok_or("Cannot initialize shell pixel")?
-        .fill(0);
     let mut shell = Shell {
         registry: RegistryState::new(&globals),
         outputs: OutputState::new(&globals, &qh),
@@ -87,12 +86,13 @@ fn run() -> Result<ExitCode> {
     };
     let mut ready = false;
     let mut active = false;
+    let mut busy = Vec::new();
+    let mut graphite = false;
     loop {
         queue.dispatch_pending(&mut shell)?;
         match channel.receive()? {
             Some(Message::Shutdown) => {
                 drop(shell);
-                drop(pool);
                 queue.flush()?;
                 return Ok(ExitCode::SUCCESS);
             }
@@ -100,21 +100,14 @@ fn run() -> Result<ExitCode> {
             Some(_) => return Err("Unexpected supervisor message".into()),
             None => {}
         }
-        for surface in &mut shell.surfaces {
-            if surface.phase == Phase::Configured {
-                let buffer = pool.create_buffer_in(&pixel, 1, 1, 4, Format::Argb8888)?;
-                let wl = surface.layer.wl_surface();
-                buffer.attach_to(wl)?;
-                wl.damage(0, 0, 1, 1);
-                wl.frame(&qh, FrameCallbackData(wl.clone()));
-                surface.layer.commit();
-                // SCTK defers active buffer destruction until wl_buffer.release.
-                surface.phase = Phase::Committed;
-            }
-            if !ready && surface.phase == Phase::Presented {
-                channel.send(Message::Ready)?;
-                ready = true;
-            }
+        shell.draw(&qh, &mut busy, &mut graphite)?;
+        if !ready && shell.surfaces.iter().any(|s| s.presented) {
+            channel.send(if graphite {
+                Message::ReadyGraphite
+            } else {
+                Message::Ready
+            })?;
+            ready = true;
         }
         queue.flush()?;
         let Some(guard) = queue.prepare_read() else {
@@ -137,7 +130,12 @@ fn run() -> Result<ExitCode> {
             return Err("Session disconnected".into());
         }
         if fds[0].revents().contains(PollFlags::IN) {
-            guard.read()?;
+            // A readable stream can contain just part of a configure event.
+            match guard.read() {
+                Ok(_) => {}
+                Err(WaylandError::Io(e)) if e.kind() == io::ErrorKind::WouldBlock => {}
+                Err(e) => return Err(e.into()),
+            }
         }
     }
 }
@@ -155,15 +153,93 @@ struct Shell {
 struct Surface {
     output: WlOutput,
     layer: LayerSurface,
-    phase: Phase,
+    configured: Option<(u32, u32)>,
+    scale: i32,
+    committed: Option<Size>,
+    presented: bool,
 }
 
-#[derive(PartialEq)]
-enum Phase {
-    Initial,
-    Configured,
-    Committed,
-    Presented,
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Size {
+    width: i32,
+    height: i32,
+    scale: i32,
+    bytes: usize,
+}
+
+impl Size {
+    fn new((w, h): (u32, u32), scale: i32) -> Option<Self> {
+        let width = i32::try_from(w).ok()?.checked_mul(scale)?;
+        let height = i32::try_from(h).ok()?.checked_mul(scale)?;
+        if !(1..=8192).contains(&width) || !(1..=8192).contains(&height) {
+            return None;
+        }
+        let bytes = (width as usize)
+            .checked_mul(height as usize)?
+            .checked_mul(4)?;
+        (bytes <= 40 << 20).then_some(Self {
+            width,
+            height,
+            scale,
+            bytes,
+        })
+    }
+}
+
+impl Shell {
+    fn draw(
+        &mut self,
+        qh: &QueueHandle<Self>,
+        busy: &mut Vec<(WlSurface, Slot)>,
+        graphite: &mut bool,
+    ) -> Result<()> {
+        // Keep counting outstanding buffers even after output removal. A
+        // release wakes the event loop and allows the latest size to proceed.
+        busy.retain(|(_, slot)| slot.has_active_buffers());
+        let mut image = None;
+        for surface in &mut self.surfaces {
+            let wl = surface.layer.wl_surface();
+            let scale = if wl.version() >= 3 { surface.scale } else { 1 };
+            let Some(size) = surface.configured.and_then(|dims| Size::new(dims, scale)) else {
+                continue;
+            };
+            if surface.committed == Some(size)
+                || busy.len() >= MAX_OUTPUTS * 2
+                || busy.iter().filter(|(owner, _)| owner == wl).count() >= 2
+            {
+                continue;
+            }
+            // Decode once for all pending outputs, then drop the RGB pixels
+            // before blocking. A failed asset stays disabled for this session.
+            if image.is_none() && !*graphite {
+                image = wallpaper::load().ok();
+                *graphite = image.is_none();
+            }
+            let mut pool = SlotPool::new(size.bytes.next_multiple_of(64), &self.shm)?;
+            let (buffer, canvas) =
+                pool.create_buffer(size.width, size.height, size.width * 4, Format::Xrgb8888)?;
+            wallpaper::paint(
+                canvas,
+                size.width as usize,
+                size.height as usize,
+                image.as_ref(),
+            );
+            if wl.version() >= 3 {
+                wl.set_buffer_scale(scale);
+            }
+            buffer.attach_to(wl)?;
+            wl.damage(0, 0, size.width / scale, size.height / scale);
+            if surface.committed.is_none() {
+                wl.frame(qh, FrameCallbackData(wl.clone()));
+            }
+            surface.layer.commit();
+            surface.committed = Some(size);
+            // Unmap the immutable pool now. Wayland retains the backing
+            // storage and SCTK defers buffer destruction until release.
+            busy.push((wl.clone(), buffer.slot()));
+        }
+        Ok(())
+    }
 }
 
 impl OutputHandler for Shell {
@@ -178,7 +254,7 @@ impl OutputHandler for Shell {
         let layer = self.layers.create_layer_surface(
             qh,
             self.compositor.create_surface(qh),
-            Layer::Bottom,
+            Layer::Background,
             Some("workspace-shell"),
             Some(&output),
         );
@@ -186,17 +262,30 @@ impl OutputHandler for Shell {
         layer
             .wl_surface()
             .set_input_region(Some(self.input.wl_region()));
-        layer.set_size(1, 1);
-        layer.set_anchor(Anchor::TOP | Anchor::LEFT);
+        layer.set_size(0, 0);
+        layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
+        layer.set_exclusive_zone(-1);
         layer.commit();
         self.surfaces.push(Surface {
+            scale: self
+                .outputs
+                .info(&output)
+                .map_or(1, |info| info.scale_factor),
             output,
             layer,
-            phase: Phase::Initial,
+            configured: None,
+            committed: None,
+            presented: false,
         });
     }
 
-    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlOutput) {}
+    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, output: WlOutput) {
+        if let Some(info) = self.outputs.info(&output)
+            && let Some(surface) = self.surfaces.iter_mut().find(|s| s.output == output)
+        {
+            surface.scale = info.scale_factor;
+        }
+    }
 
     fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, output: WlOutput) {
         self.surfaces.retain(|s| s.output != output);
@@ -213,15 +302,12 @@ impl LayerShellHandler for Shell {
         _: &Connection,
         _: &QueueHandle<Self>,
         layer: &LayerSurface,
-        _: LayerSurfaceConfigure,
+        configure: LayerSurfaceConfigure,
         _: u32,
     ) {
-        // SCTK acknowledges every serial before this callback. Suggested sizes
-        // and output scale changes do not change the fixed transparent content.
-        if let Some(surface) = self.surfaces.iter_mut().find(|s| &s.layer == layer)
-            && surface.phase == Phase::Initial
-        {
-            surface.phase = Phase::Configured;
+        // SCTK acknowledges every serial before this callback.
+        if let Some(surface) = self.surfaces.iter_mut().find(|s| &s.layer == layer) {
+            surface.configured = Some(configure.new_size);
         }
     }
 }
@@ -232,18 +318,25 @@ impl CompositorHandler for Shell {
             .surfaces
             .iter_mut()
             .find(|s| s.layer.wl_surface() == wl)
-            && surface.phase == Phase::Committed
+            && surface.committed.is_some()
         {
-            surface.phase = Phase::Presented;
+            surface.presented = true;
         }
     }
     fn scale_factor_changed(
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &WlSurface,
-        _: i32,
+        wl: &WlSurface,
+        scale: i32,
     ) {
+        if let Some(surface) = self
+            .surfaces
+            .iter_mut()
+            .find(|s| s.layer.wl_surface() == wl)
+        {
+            surface.scale = scale;
+        }
     }
     fn transform_changed(
         &mut self,
@@ -284,3 +377,19 @@ impl ProvidesRegistryState for Shell {
 }
 delegate_registry!(Shell);
 delegate_dispatch2!(Shell);
+
+#[test]
+fn bounded_physical_buffer_dimensions() {
+    assert_eq!(Size::new((1920, 1080), 2).unwrap().bytes, 33_177_600);
+    for (w, h, s) in [
+        (0, 1, 1),
+        (1, 1, 0),
+        (1, 1, -1),
+        (8193, 4, 1),
+        (4096, 4096, 1),
+        (u32::MAX, 8, 1),
+        (1920, 1080, i32::MAX),
+    ] {
+        assert_eq!(Size::new((w, h), s), None);
+    }
+}
