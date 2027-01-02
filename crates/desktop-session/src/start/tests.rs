@@ -410,13 +410,33 @@ fn simulate(root: &Path, mode: &str, socket: &Path) {
         let mut shell = shell.take().unwrap();
         if mode == "shell-pending" {
             fs::write(root.join("phase"), "shell starting").unwrap();
-        } else if matches!(mode, "shell-ready" | "shell-interrupt" | "shell-graphite") {
+        } else if mode.starts_with("shell-exit-")
+            || matches!(mode, "shell-ready" | "shell-interrupt" | "shell-graphite")
+        {
             // Wait until the optional child has received the supervisor's Active.
             let mut byte = [0];
             while byte[0] != b'!' {
                 shell.read_exact(&mut byte).unwrap();
             }
-            if mode == "shell-interrupt" {
+            if mode == "shell-exit-sway-first" {
+                process::exit(0);
+            } else if mode.starts_with("shell-exit-") {
+                use std::io::BufRead;
+                let mut pid = String::new();
+                io::BufReader::new(shell).read_line(&mut pid).unwrap();
+                let child = PathBuf::from(format!("/proc/{}", pid.trim().parse::<u32>().unwrap()));
+                // Only the supervisor can reap the shell. Keep Sway alive
+                // until the supervisor has observed that exit.
+                while child.exists() {
+                    thread::yield_now();
+                }
+                match mode {
+                    "shell-exit-normal" => process::exit(0),
+                    "shell-exit-abnormal" => process::exit(7),
+                    "shell-exit-interrupt" => fs::write(root.join("phase"), "reaped").unwrap(),
+                    _ => unreachable!(),
+                }
+            } else if mode == "shell-interrupt" {
                 fs::write(root.join("phase"), "active").unwrap();
             } else {
                 fs::write(root.join("exit-home"), "").unwrap();
@@ -646,10 +666,11 @@ fn supervise_case(root: &Path, mode: &str) {
             "shell-early" => "exited before readiness",
             "shell-graphite" => "Using graphite",
             "shell-ready" | "shell-interrupt" | "shell-pending" => "",
+            mode if mode.starts_with("shell-exit-") => "",
             _ => unreachable!(),
         };
         assert!(message.contains(expected), "{mode}: {message}");
-        assert_eq!(message.is_empty(), expected.is_empty());
+        assert_eq!(message.is_empty(), expected.is_empty(), "{mode}: {message}");
         let running = expected.is_empty() || mode == "shell-graphite";
         assert_eq!(session.shell.socket().is_some(), running);
         assert_eq!(session.shell.deadline().is_some(), mode == "shell-pending");
@@ -704,7 +725,8 @@ fn supervise_case(root: &Path, mode: &str) {
     runtime::reserve(root, uid).unwrap();
     session.finish(Ok(()), &mut err).unwrap();
     let expected = match mode {
-        "shell-interrupt" | "shell-pending" => Some("SIGTERM"),
+        "shell-interrupt" | "shell-pending" | "shell-exit-interrupt" => Some("SIGTERM"),
+        "shell-exit-abnormal" => Some("Sway exited abnormally (exit status: 7)"),
         "shell-stuck" => Some("Workspace Shell shutdown timed out"),
         mode if mode.starts_with("shell-") => None,
         "normal" | "windows" | "home-actions" => None,
@@ -895,7 +917,10 @@ fn simulate_shell(mode: &str) {
         assert!(Instant::now() < deadline);
         match channel.receive().unwrap() {
             Some(Active) => {
-                io::stdout().write_all(b"!\n").unwrap();
+                writeln!(io::stdout(), "!{}", process::id()).unwrap();
+                if mode.starts_with("shell-exit-") && mode != "shell-exit-sway-first" {
+                    process::exit(1);
+                }
                 if mode == "shell-crash" {
                     process::exit(7);
                 }
@@ -940,7 +965,10 @@ fn simulate_home(mode: &str) {
                 continue;
             }
             io::stdout().write_all(b"!\n").unwrap();
-            if mode.starts_with("shell-") && !matches!(mode, "shell-interrupt" | "shell-pending") {
+            if mode.starts_with("shell-")
+                && !mode.starts_with("shell-exit-")
+                && !matches!(mode, "shell-interrupt" | "shell-pending")
+            {
                 let marker = PathBuf::from(env::var_os("T08_ROOT").unwrap()).join("exit-home");
                 while !marker.exists() {
                     assert!(Instant::now() < deadline);
@@ -962,6 +990,19 @@ fn simulate_home(mode: &str) {
             channel.send(response).unwrap();
             step += 1;
         }
+    }
+}
+
+#[test]
+fn shell_and_compositor_exit_order_and_interruption() {
+    let PrivateDir(ref path, _) = PrivateDir::new();
+    for mode in [
+        "shell-exit-normal",
+        "shell-exit-sway-first",
+        "shell-exit-abnormal",
+        "shell-exit-interrupt",
+    ] {
+        run_case(path, mode);
     }
 }
 

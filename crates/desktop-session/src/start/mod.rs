@@ -190,6 +190,7 @@ impl<'a> Session<'a> {
         ) {
             let _ = writeln!(err, "{reason} {}", shell::FALLBACK);
         }
+        let mut disconnect_deadline = None;
         loop {
             self.signals.check()?;
             if let Some(status) = child
@@ -201,24 +202,23 @@ impl<'a> Session<'a> {
                 }
                 return Err(format!("Sway exited abnormally ({status})."));
             }
-            if home.exited()? {
+            let home_exited = home.exited()?;
+            if home_exited || self.shell.update(err)? {
                 // Sway disconnects clients during orderly shutdown, potentially
-                // before SIGCHLD. Give it a bounded opportunity to finish.
-                let until = Instant::now() + Duration::from_millis(300);
-                while Instant::now() < until {
-                    self.signals.check()?;
-                    if let Some(status) = child.try_wait().map_err(|_| "Cannot inspect Sway.")? {
-                        return if status.success() {
-                            Ok(())
-                        } else {
-                            Err(format!("Sway exited abnormally ({status})."))
-                        };
-                    }
-                    pause(until);
+                // before its own exit is observable. Share one grace period
+                // across both clients and recheck signals and Sway first.
+                let until = disconnect_deadline
+                    .get_or_insert_with(|| Instant::now() + Duration::from_millis(300));
+                if Instant::now() < *until {
+                    pause(*until);
+                    continue;
                 }
-                return Err("Workspace Home exited unexpectedly. Check local fonts, display size and the client build.".into());
+                if home_exited {
+                    return Err("Workspace Home exited unexpectedly. Check local fonts, display size and the client build.".into());
+                }
+                self.shell.unexpected_exit(err)?;
+                disconnect_deadline = None;
             }
-            self.shell.update(err)?;
             let (last, failed) = self
                 .terminals
                 .reap(err)

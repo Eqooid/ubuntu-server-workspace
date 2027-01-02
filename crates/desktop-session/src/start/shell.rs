@@ -59,21 +59,30 @@ impl Shell {
         self.deadline
     }
 
-    fn check(&mut self, err: &mut impl Write) -> Result<(), &'static str> {
+    pub fn unexpected_exit(&mut self, err: &mut impl Write) -> Result<(), &'static str> {
+        let _ = writeln!(
+            err,
+            "Workspace Shell exited unexpectedly. Check the client and Wayland display. {FALLBACK}"
+        );
+        self.retire()
+    }
+
+    fn check(&mut self, err: &mut impl Write) -> Result<bool, &'static str> {
         let Some(client) = self.client.as_mut() else {
-            return Ok(());
+            return Ok(false);
         };
         if let Some(status) = client
             .child
             .try_wait()
             .map_err(|_| "Cannot inspect Workspace Shell.")?
         {
+            if self.deadline.is_none() {
+                return Ok(true);
+            }
             return Err(if status.code() == Some(NO_LAYER_SHELL.into()) {
                 "Workspace Shell requires zwlr_layer_shell_v1. Check the Sway build."
-            } else if self.deadline.is_some() {
-                "Workspace Shell exited before readiness. Check the client and Wayland display."
             } else {
-                "Workspace Shell exited unexpectedly. Check the client and Wayland display."
+                "Workspace Shell exited before readiness. Check the client and Wayland display."
             });
         }
         if self.deadline.is_some_and(|end| Instant::now() >= end) {
@@ -93,19 +102,24 @@ impl Shell {
                 client
                     .channel
                     .send(Message::Active)
-                    .map_err(|_| "Cannot acknowledge Workspace Shell readiness.")
+                    .map_err(|_| "Cannot acknowledge Workspace Shell readiness.")?;
+                Ok(false)
             }
-            Ok(None) => Ok(()),
+            Ok(None) => Ok(false),
             _ => Err("Workspace Shell protocol failure. Check the matching build."),
         }
     }
 
-    pub fn update(&mut self, err: &mut impl Write) -> Result<(), &'static str> {
-        if let Err(reason) = self.check(err) {
-            let _ = writeln!(err, "{reason} {FALLBACK}");
-            self.retire()?;
+    /// True only when an active client exited and Sway's status is still needed.
+    pub fn update(&mut self, err: &mut impl Write) -> Result<bool, &'static str> {
+        match self.check(err) {
+            Ok(exited) => Ok(exited),
+            Err(reason) => {
+                let _ = writeln!(err, "{reason} {FALLBACK}");
+                self.retire()?;
+                Ok(false)
+            }
         }
-        Ok(())
     }
 
     fn retire(&mut self) -> Result<(), &'static str> {
