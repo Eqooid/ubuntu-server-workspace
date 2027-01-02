@@ -230,6 +230,35 @@ For offline review set PANEL_PREVIEW_DIR to an existing private directory and ru
 5. [Client measurements](PERFORMANCE.md#t15-top-panel-and-taskbar) cover isolated development only. Desktop qualification remains open.
 6. No decoration, dashboard, bottom dock or design exception was added.
 
+### T16 Application Launcher
+
+The [launcher guide](APPLICATION_LAUNCHER.md) covers entry eligibility, activation, interaction, resource limits and recovery. Run the workspace checks above. For Linux fixtures under WSL, use RUST_TEST_THREADS=1 if the filesystem reports Text file busy. The following optional tests render simulated entries through the production menu and panel painters, measure a simulated Wayland peer with 512 local entries and time a matching search with a warm font cache. Use a private, untracked preview directory.
+
+```sh
+mkdir -p target/t16-previews
+LAUNCHER_PREVIEW_DIR="$PWD/target/t16-previews" cargo test --release --locked -p workspace-shell --bin workspace-shell offline_launcher
+LAUNCHER_OBSERVE=1 cargo test --release --locked -p workspace-shell --test wayland panel_reservation -- --nocapture
+cargo test --release --locked -p workspace-shell --bin workspace-shell full_index_search -- --nocapture
+```
+
+The eight PNG fixtures show a populated menu, matching query, no results, keyboard selection, truncation, scroll position, minimal Home and Foot, and failed activation with Retry. They do not enumerate or launch real desktop applications. The owner HTML reference was unavailable in the development checkout. The review used the written geometry and visual requirements.
+
+**Visual review under specification sections 15 and 16**
+
+1. The compact panel grid and aligned native menu use the established dark palette and local type.
+2. Search, selection, clear, scroll position, key hints and recovery controls each support finding or opening an application.
+3. The search focus ring, selected edge and hover fill distinguish states. The 36 px controls, 20 px icons and 12 px search padding follow the T16 brief. Contrast tests cover panel, menu, selection and hover. Review native focus, fractional scaling, missing glyphs and assistive access separately.
+4. Narrow layouts omit the Applications text before shrinking essential panel targets. Results use one line and measured ellipses.
+5. [Isolated development measurements](PERFORMANCE.md#t16-application-launcher) leave physical desktop budgets open.
+6. The menu uses no ornamental cards, gradients, shadows, animations or remote assets.
+
+**Native checks require separate authorization.** Keep the installed preview unchanged. Use the T13 console procedure with matching development clients and the approved asset.
+
+1. At 100, 125, 150, 175 and 200 percent where supported, compare the empty, minimal, populated, long-name and overflow layouts with the approved reference. Check focus visibility, font fallback, pointer alignment, the 32 px reservation and unchanged tiled geometry on repeated open and close.
+2. Type in an existing terminal, enter the launcher via Super+F6 and cancel with Escape. Verify typing resumes in the same terminal. Check mouse toggle, scroll, press cancellation, clearing, Unicode edits and empty results. Verify every existing Home, terminal and exit chord in its applicable mode.
+3. Use private XDG roots and reviewed harmless entries. Check higher-priority masks, removals, changed permissions, malformed icons, retry and refresh. Verify Home focuses its existing window, Foot starts independently and an approved Wayland application opens on workspace 2. Check failure of incompatible applications with XWayland disabled.
+4. Save work. Confirm both exit chords and Home require confirmation after an external launch, including after its direct child exits. Test cancellation, last-terminal return, optional shell loss, compositor loss and orderly shutdown. Verify console restoration, direct-child cleanup and survival of an independent workload. Record resource observations separately from T21.
+
 ## Code and dependency review
 
 Write clear English and idiomatic safe Rust. Keep parsing separate from I/O, return expected errors explicitly and avoid panics on external input. Use native arguments, escape diagnostics and keep changes focused.

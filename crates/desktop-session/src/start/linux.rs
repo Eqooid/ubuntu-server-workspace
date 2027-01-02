@@ -53,6 +53,7 @@ unsafe extern "C" {
     ) -> i32;
     fn prctl(option: i32, ...) -> i32;
     fn getppid() -> i32;
+    fn execve(path: *const i8, argv: *const *const i8, envp: *const *const i8) -> i32;
 }
 
 impl Signals {
@@ -119,6 +120,51 @@ impl Signals {
     }
 
     pub(super) fn spawn(&self, command: &mut Command) -> io::Result<Child> {
+        self.prepare(command);
+        command.spawn()
+    }
+
+    // Do not let execvp fall back to /bin/sh for an unrecognized executable.
+    pub(super) fn application(&self, command: &mut Command) -> io::Result<Child> {
+        use std::ffi::CString;
+        let argv = std::iter::once(command.get_program())
+            .chain(command.get_args())
+            .map(|s| CString::new(s.as_bytes()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let envp = command
+            .get_envs()
+            .filter_map(|(key, value)| {
+                let mut pair = key.to_owned();
+                pair.push("=");
+                pair.push(value?);
+                Some(CString::new(pair.as_bytes()))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if argv.len() > 65 || envp.len() > 32 {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        self.prepare(command);
+        // SAFETY: the closure owns all strings across fork. Fill fixed,
+        // null-terminated pointer arrays on the child stack. execve is
+        // async-signal-safe and returns only on failure. Never reach execvp.
+        unsafe {
+            command.pre_exec(move || {
+                let mut args = [ptr::null(); 66];
+                let mut vars = [ptr::null(); 33];
+                for (slot, s) in args.iter_mut().zip(&argv) {
+                    *slot = s.as_ptr();
+                }
+                for (slot, s) in vars.iter_mut().zip(&envp) {
+                    *slot = s.as_ptr();
+                }
+                execve(args[0], args.as_ptr(), vars.as_ptr());
+                Err(io::Error::last_os_error())
+            });
+        }
+        command.spawn()
+    }
+
+    fn prepare(&self, command: &mut Command) {
         const PR_SET_PDEATHSIG: i32 = 1;
         const SIG_UNBLOCK: i32 = 1;
         let parent = std::process::id() as i32;
@@ -142,7 +188,6 @@ impl Signals {
                 Ok(())
             });
         }
-        command.spawn()
     }
 }
 

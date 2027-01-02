@@ -21,7 +21,7 @@ pub(super) fn command(launcher: &Path, uid: u32) -> Result<Command, &'static str
 pub(super) struct Home {
     client: client::Client,
     pub display: String,
-    confirming: bool,
+    pub confirming: bool,
 }
 
 impl Home {

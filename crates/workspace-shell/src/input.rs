@@ -56,6 +56,7 @@ impl SeatHandler for Shell {
     ) {
         match cap {
             Capability::Keyboard => {
+                self.dismiss();
                 self.entered = false;
                 self.panel.cancel();
                 if let Some(k) = self.keyboard.take() {
@@ -100,6 +101,7 @@ impl KeyboardHandler for Shell {
         _: u32,
     ) {
         self.entered = false;
+        self.dismiss();
         self.refocus = true;
         if self.panel.focus.is_some() {
             self.panel.cancel()
@@ -113,7 +115,14 @@ impl KeyboardHandler for Shell {
         _: u32,
         key: KeyEvent,
     ) {
-        self.panel.key(key.keysym);
+        if !self.entered {
+            return;
+        }
+        if let Some(p) = &mut self.popup {
+            p.menu.key(key.keysym, key.utf8.as_deref(), self.modifiers);
+        } else if !self.modifiers.logo && !self.modifiers.ctrl && !self.modifiers.alt {
+            self.panel.key(key.keysym);
+        }
     }
     fn repeat_key(
         &mut self,
@@ -139,10 +148,11 @@ impl KeyboardHandler for Shell {
         _: &QueueHandle<Self>,
         _: &WlKeyboard,
         _: u32,
-        _: Modifiers,
+        mods: Modifiers,
         _: RawModifiers,
         _: u32,
     ) {
+        self.modifiers = mods;
     }
 }
 
@@ -156,6 +166,51 @@ impl PointerHandler for Shell {
     ) {
         use PointerEventKind::*;
         for event in events {
+            const LEFT: u32 = 0x110;
+            if let Some(p) = &mut self.popup
+                && p.layer.wl_surface() == &event.surface
+            {
+                let menu = &mut p.menu;
+                if matches!(event.kind, Leave { .. }) {
+                    menu.motion(None);
+                    continue;
+                }
+                // A pair of unreleased buffers may still show the old rows.
+                if menu.rows_changed {
+                    continue;
+                }
+                let hand = menu.motion(Some(event.position));
+                if (matches!(event.kind, Enter { .. }) || menu.dirty)
+                    && let Some(ptr) = &self.pointer
+                {
+                    let _ = ptr.set_cursor(
+                        conn,
+                        if hand {
+                            CursorIcon::Pointer
+                        } else {
+                            CursorIcon::Default
+                        },
+                    );
+                }
+                match event.kind {
+                    Press { button: LEFT, .. } => menu.click(true),
+                    Release { button: LEFT, .. } => menu.click(false),
+                    Axis { vertical, .. } => {
+                        let delta = if vertical.absolute != 0. {
+                            vertical.absolute
+                        } else if vertical.value120 != 0 {
+                            vertical.value120 as f64
+                        } else {
+                            vertical.discrete as f64
+                        };
+                        if delta != 0. {
+                            menu.wheel(delta > 0.)
+                        }
+                    }
+                    _ => {}
+                }
+                continue;
+            }
             if !self.is_panel(&event.surface) {
                 continue;
             }
@@ -176,10 +231,15 @@ impl PointerHandler for Shell {
                     },
                 );
             }
-            const LEFT: u32 = 0x110;
+
             match event.kind {
                 Press { button: LEFT, .. } => self.panel.click(true),
-                Release { button: LEFT, .. } => self.panel.click(false),
+                Release { button: LEFT, .. } => {
+                    self.panel.click(false);
+                    if self.panel.request != Some(crate::model::Target::Applications) {
+                        self.dismiss()
+                    }
+                }
                 _ => {}
             }
         }

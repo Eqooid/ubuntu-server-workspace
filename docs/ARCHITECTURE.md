@@ -97,6 +97,10 @@ The left strip displays real workspaces. The center lists current-workspace view
 
 Pointer hit testing uses the last painted logical rectangles. Activation requires matching press and release. The keyboard defaults to None. Super+F6 in default and work modes emits a fixed Sway binding event via nop. Only a mapped panel with a keyboard and a snapshot can request temporary exclusive focus. Left and Right or Tab traverse targets, Enter or Space selects, Escape or a second Super+F6 cancels. The shell waits for keyboard leave before validating the selected window. Confirmation mode retains its own Escape and independent exits. Existing Home, terminal, adjacent focus and exit bindings retain their meanings.
 
+## T16 Application Launcher
+
+The [launcher](APPLICATION_LAUNCHER.md) takes the T15 insertion point before workspaces. One temporary Overlay surface shares the panel output, event loop, fonts and keyboard focus. The optional client indexes Desktop Entries only on open. The supervisor independently resolves a selection, verifies the display and arms exit confirmation before spawning an external child. A launch can outlive the shell. Home remains required at startup. The CLI boot and informational commands do no application discovery.
+
 ## Development tooling
 
 `tools/workspace-benchmark` is a separate, manually invoked development executable. It reads Linux counters during a bounded window, writes local evidence and exits. Neither package depends on the other. The production CLI never starts the observer.

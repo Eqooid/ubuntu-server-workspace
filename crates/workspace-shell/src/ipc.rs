@@ -97,6 +97,8 @@ pub struct Link {
     verify: Option<Target>,
     pub snapshot: Option<Model>,
     pub toggle: bool,
+    pub confirming: bool,
+    pub other_binding: bool,
 }
 
 impl Link {
@@ -110,6 +112,8 @@ impl Link {
             verify: None,
             snapshot: None,
             toggle: false,
+            confirming: false,
+            other_binding: false,
         };
         link.send(
             SUBSCRIBE,
@@ -168,9 +172,14 @@ impl Link {
                             == "nop workspace-panel"
                         {
                             self.toggle = !self.toggle;
+                        } else {
+                            self.other_binding = true;
                         }
                     }
-                    2 => self.refresh = true,
+                    2 => {
+                        self.confirming = change == "confirm";
+                        self.refresh = true
+                    }
                     _ => return Err("Unexpected Sway event or shutdown".into()),
                 }
                 continue;

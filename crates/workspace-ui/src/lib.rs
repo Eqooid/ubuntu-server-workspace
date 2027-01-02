@@ -5,6 +5,7 @@ use skrifa::{
     instance::Size as Em,
     outline::{DrawSettings, OutlinePen},
 };
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Read;
 use tiny_skia::{Color, Paint, PathBuilder, PixmapMut, Transform};
@@ -16,13 +17,74 @@ pub struct Fonts {
 
 // Keep one reusable outline per printable ASCII character. Store in
 // logical em units with the vertical axis pointing down, like the canvas.
+type Glyph = (f32, Option<tiny_skia::Path>);
 pub struct Face {
-    glyphs: Vec<(f32, Option<tiny_skia::Path>)>,
+    glyphs: Vec<Glyph>,
+    source: String,
+    weight: f32,
+    extra: BTreeMap<char, Glyph>,
+    bytes: Option<Vec<u8>>,
     baseline: f32,
 }
 
 impl Face {
-    fn glyph(&self, ch: char) -> &(f32, Option<tiny_skia::Path>) {
+    /// Build an independent transient face only when localized text needs it.
+    /// The extra outlines and source bytes leave with the caller.
+    pub fn localized(&self) -> Option<Self> {
+        let bytes = read_font(&self.source)?;
+        Some(Self {
+            glyphs: self.glyphs.clone(),
+            source: self.source.clone(),
+            weight: self.weight,
+            baseline: self.baseline,
+            extra: BTreeMap::new(),
+            bytes: Some(bytes),
+        })
+    }
+
+    pub fn prepare(&mut self, chars: impl Iterator<Item = char>) {
+        let Some(font) = self
+            .bytes
+            .as_deref()
+            .and_then(|data| FontRef::new(data).ok())
+        else {
+            return;
+        };
+        let cmap = font.charmap();
+        let location = font.axes().location([("wght", self.weight)]);
+        let em = Em::new(64.);
+        let widths = font.glyph_metrics(em, &location);
+        let outlines = font.outline_glyphs();
+        for ch in chars.filter(|c| !c.is_ascii()) {
+            if self.extra.len() >= 192 {
+                break;
+            }
+            if self.extra.contains_key(&ch) {
+                continue;
+            }
+            let glyph = (|| {
+                let id = cmap.map(ch)?;
+                let mut pen = Pen(PathBuilder::new());
+                outlines
+                    .get(id)?
+                    .draw(DrawSettings::unhinted(em, &location), &mut pen)
+                    .ok()?;
+                if pen.0.len() > 512 {
+                    return None;
+                }
+                Some((widths.advance_width(id)?, pen.0.finish()))
+            })();
+            self.extra
+                .insert(ch, glyph.unwrap_or_else(|| self.glyphs[31].clone()));
+        }
+    }
+
+    fn glyph(&self, ch: char) -> &Glyph {
+        if !ch.is_ascii()
+            && let Some(value) = self.extra.get(&ch)
+        {
+            return value;
+        }
         &self.glyphs[if (' '..='~').contains(&ch) {
             ch as usize - 32
         } else {
@@ -51,15 +113,17 @@ impl OutlinePen for Pen {
     }
 }
 
+fn read_font(name: &str) -> Option<Vec<u8>> {
+    let file = File::open(format!("/usr/share/fonts/{name}")).ok()?;
+    let mut bytes = Vec::new();
+    const LIMIT: u64 = 4 * 1024 * 1024;
+    file.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= LIMIT).then_some(bytes)
+}
+
 fn load(paths: &[&str], weight: f32) -> Option<Face> {
     paths.iter().find_map(|name| {
-        let file = File::open(format!("/usr/share/fonts/{name}")).ok()?;
-        let mut bytes = Vec::new();
-        const LIMIT: u64 = 4 * 1024 * 1024;
-        file.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
-        if bytes.len() as u64 > LIMIT {
-            return None;
-        }
+        let bytes = read_font(name)?;
         let font = FontRef::new(&bytes).ok()?;
         let cmap = font.charmap();
         let location = font.axes().location([("wght", weight)]);
@@ -85,6 +149,10 @@ fn load(paths: &[&str], weight: f32) -> Option<Face> {
             glyphs.push((widths.advance_width(id)?, path));
         }
         Some(Face {
+            source: (*name).into(),
+            weight,
+            extra: BTreeMap::new(),
+            bytes: None,
             glyphs,
             baseline: (metrics.ascent + metrics.descent) / 2.,
         })

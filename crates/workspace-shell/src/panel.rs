@@ -37,6 +37,8 @@ pub struct Panel {
     window_page: Option<usize>,
     pub request: Option<Target>,
     pub dirty: bool,
+    pub open: bool,
+    pub unavailable: bool,
 }
 
 impl Panel {
@@ -52,7 +54,7 @@ impl Panel {
         // While the layer owns keyboard focus, Sway can report no focused
         // tree node. Keep the workspace context only if it still exists.
         if let (Some(new), Some(old)) = (&mut model, &self.model)
-            && self.focus.is_some()
+            && (self.focus.is_some() || self.open)
             && new.active.is_none()
         {
             new.active = old
@@ -171,15 +173,42 @@ impl Panel {
         if width < 160 {
             return cells;
         }
-        // Launcher precedes this strip. Future status controls consume the
-        // trailing edge. Neither reserves any width until it exists.
-        let mut x = PANEL_PADDING as i32;
-        let end = width - x;
+        let tight = width < 240;
         let gap = CONTROL_GAP as i32;
-        let section = SECTION_GAP as i32;
-        let budget = (width / 3).clamp(64, 480);
+        let section = if tight { gap } else { SECTION_GAP as i32 };
+        let mut x = if tight { 4 } else { PANEL_PADDING as i32 };
+        let end = width - x;
+        let button = if tight {
+            24
+        } else if width < 400 {
+            32
+        } else {
+            132
+        };
+        cells.push(Cell {
+            action: Action::Select(Target::Applications),
+            x,
+            width: button,
+            active: self.open,
+            occupied: false,
+            label: if self.unavailable {
+                "Retry apps"
+            } else {
+                "Applications"
+            }
+            .into(),
+            title: String::new(),
+        });
+        x += button + gap;
+        let budget = (width / 3).clamp(56, 480).min(end - x - section - 56);
         let named = m.spaces.iter().any(|s| s.name.len() > 2);
-        let cell_width = if named && budget >= 128 { 96 } else { 32 };
+        let cell_width = if tight {
+            24
+        } else if named && budget >= 128 {
+            96
+        } else {
+            32
+        };
         let count = m.spaces.len();
         let more = count as i32 * (cell_width + gap) > budget + gap;
         let capacity =
@@ -334,7 +363,21 @@ impl Panel {
             } else {
                 TEXT_SECONDARY
             };
-            if matches!(cell.action, Action::Select(Target::Window(_))) {
+            if cell.action == Action::Select(Target::Applications) {
+                if self.unavailable {
+                    fill(&mut image, x, 4, 2, 24, STATUS_ERROR)
+                }
+                let left = x + if w > 32 { 10 } else { (w - 14) / 2 };
+                for dx in [0, 8] {
+                    for dy in [9, 17] {
+                        fill(&mut image, left + dx, dy, 6, 6, ink);
+                        fill(&mut image, left + dx + 1, dy + 1, 4, 4, bg);
+                    }
+                }
+                if w > 32 {
+                    heading.draw(&mut image, &cell.label, ink.dark, x + 34, 16, w - 38)
+                }
+            } else if matches!(cell.action, Action::Select(Target::Window(_))) {
                 if first_window {
                     fill(&mut image, x - 8, 8, 1, 16, BORDER_CONTROL);
                     first_window = false;
@@ -457,6 +500,11 @@ mod tests {
         p.motion(Some((12., 10.)));
         p.click(true);
         p.click(false);
+        assert_eq!(p.request.take(), Some(Target::Applications));
+        let x = p.cells[1].x;
+        p.motion(Some((x as f64, 10.)));
+        p.click(true);
+        p.click(false);
         assert_eq!(p.request.take(), Some(Target::Space(10001)));
         let x = p.cells.last().unwrap().x;
         p.motion(Some((x as f64, 5.)));
@@ -475,4 +523,15 @@ mod tests {
         p.click(false);
         assert_eq!(p.request.take(), Some(Target::Window(21)));
     }
+}
+#[test]
+fn launcher_keyboard_precedes_switcher_and_never_runs_a_sway_command() {
+    let mut panel = Panel::default();
+    panel.set(Model::parse(&crate::fixtures::tree(1, 0, 1, "")));
+    panel.toggle();
+    panel.key(Keysym::Left);
+    assert_eq!(panel.focus, Some(Target::Applications));
+    panel.key(Keysym::Return);
+    assert_eq!(panel.request, Some(Target::Applications));
+    assert!(panel.model.unwrap().command(Target::Applications).is_none());
 }

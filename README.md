@@ -84,7 +84,9 @@ Each request opens a separate interactive shell in your home directory. Home flo
 
 **Development builds with the [T15 panel](docs/ARCHITECTURE.md#t15-top-panel-and-taskbar).** Click a workspace on the left or a window in the current workspace. The underline marks the active item. A small square marks an occupied workspace. Use `>` to page through a crowded region. **Super+F6** enters panel navigation. Use Left, Right or Tab, then Enter or Space to focus the selection. Escape cancels. If window information is unavailable, use the original shortcuts above.
 
-**Save work before leaving.** Confirmed exit, interruption or a compositor crash can close every session terminal and hang up its shell and jobs. Keep independent server workloads outside these terminals.
+**T16 development builds.** Click **Applications** or press **Super+F6**, move left to the grid and press **Enter**. Type to search, move with Up and Down and press Enter to open. Click a row to launch it. Escape returns keyboard control to Sway. Reopen to refresh installed applications. See [supported entries and limitations](docs/APPLICATION_LAUNCHER.md). The installed 0.1.0 preview has no panel or launcher.
+
+**Save work before leaving.** Confirmed exit, interruption or a compositor crash can close applications and hang up terminal jobs. In T16, after launching an external application, exit requires confirmation for the rest of that session. Keep independent server workloads outside the desktop.
 
 The embedded [Sway configuration](crates/desktop-session/src/start/sway.conf) and [Foot configuration](crates/desktop-session/src/start/foot.ini) use private runtime copies. Startup leaves persistent user and system configuration alone.
 

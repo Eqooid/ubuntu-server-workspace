@@ -66,7 +66,10 @@ impl Peer {
         let mut command = Command::new(exe);
         command.current_dir("/").env_clear();
         if let Some(path) = ipc {
-            command.env("WORKSPACE_SWAY_SOCKET", path);
+            command
+                .env("WORKSPACE_SWAY_SOCKET", path)
+                .env("XDG_DATA_HOME", &root)
+                .env("XDG_DATA_DIRS", root.join("no-data"));
         }
         let child = command
             .stdin(OwnedFd::from(input))
@@ -388,7 +391,7 @@ fn panel_reservation_resize_release_ipc_loss_and_retirement() {
             std::thread::sleep(Duration::from_millis(5))
         }
     };
-    let (mut peer, _, _, _, g) =
+    let (mut peer, background_layer, background, _, g) =
         configure(Peer::launch_with(None, Some(&path)), Message::ReadyGraphite);
     let (id, op, args) = peer.request();
     assert_eq!((id, op), (g[1], 0));
@@ -448,6 +451,10 @@ fn panel_reservation_resize_release_ipc_loss_and_retirement() {
         peer.idle();
     }
     peer.idle();
+    peer.event(background_layer, 0, &[54, 1280, 720]);
+    assert_eq!(peer.request(), (background_layer, 6, vec![54]));
+    peer.draw(g[2], background, 1280, 720, 1, false);
+    exercise_launcher(&mut peer, g, surface, layer, &mut ipc, snapshot);
     drop(ipc);
     let (lost, _) = peer.draw(g[2], surface, 1280, 32, 1, false);
     let mut retry = accept();
@@ -469,4 +476,113 @@ fn panel_reservation_resize_release_ipc_loss_and_retirement() {
     peer.exit(0);
     fs::remove_file(path).unwrap();
     fs::remove_dir(dir).unwrap();
+}
+
+fn exercise_launcher(
+    peer: &mut Peer,
+    g: [u32; 6],
+    bar: u32,
+    panel: u32,
+    ipc: &mut UnixStream,
+    snapshot: &[u8],
+) {
+    peer.global(5, "wl_seat", 5);
+    let (registry, op, args) = peer.request();
+    assert_eq!((registry, op), (peer.registry, 0));
+    let seat = *args.last().unwrap();
+    peer.event(seat, 0, &[3]);
+    peer.event(seat, 1, &[2, 65]);
+    let mut pointer = 0;
+    for _ in 0..3 {
+        let (id, op, args) = peer.request();
+        if id == seat && op == 0 {
+            pointer = args[0]
+        }
+    }
+    assert_ne!(pointer, 0);
+    peer.event(pointer, 0, &[100, bar, 22 * 256, 16 * 256]);
+    let observe = |label: &str, peer: &Peer| {
+        if std::env::var_os("LAUNCHER_OBSERVE").is_some() {
+            let status =
+                fs::read_to_string(format!("/proc/{}/smaps_rollup", peer.child.id())).unwrap();
+            eprintln!(
+                "{label} {}",
+                status.lines().find(|s| s.starts_with("Pss:")).unwrap()
+            )
+        }
+    };
+    if std::env::var_os("LAUNCHER_OBSERVE").is_some() {
+        use std::os::unix::fs::PermissionsExt;
+        let apps = peer.root.join("applications");
+        fs::create_dir(&apps).unwrap();
+        let stub = peer.root.join("fixture");
+        fs::write(&stub, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&stub, fs::Permissions::from_mode(0o700)).unwrap();
+        for i in 0..512 {
+            fs::write(apps.join(format!("test-{i}.desktop")),format!("[Desktop Entry]\nType=Application\nName=Editor {i}\nKeywords=edit;text;\nExec={} %U\n",stub.display())).unwrap()
+        }
+    }
+    observe("Panel", peer);
+    for serial in [60, 61] {
+        let click = |peer: &mut Peer| {
+            peer.event(pointer, 3, &[110, 1, 0x110, 1]);
+            peer.event(pointer, 3, &[111, 2, 0x110, 0]);
+            peer.event(pointer, 5, &[]);
+        };
+        let start = Instant::now();
+        click(peer);
+        // Cursor theme traffic can precede the overlay.
+        let (layer, surface) = loop {
+            let (id, op, args) = peer.request();
+            if (id, op) == (g[3], 0) {
+                assert_eq!(args[2..4], [g[4], 3]);
+                break (args[0], args[1]);
+            }
+        };
+        assert_eq!(peer.request(), (layer, 1, vec![5]));
+        assert_eq!(peer.request(), (layer, 2, vec![u32::MAX]));
+        assert_eq!(peer.request(), (layer, 3, vec![36, 0, 0, 6]));
+        let (id, op, dims) = peer.request();
+        assert_eq!((id, op, dims[0]), (layer, 0, 380));
+        assert!((132..=520).contains(&dims[1]));
+        assert_eq!(peer.request(), (surface, 6, vec![]));
+        assert_eq!(peer.request(), (panel, 4, vec![1]));
+        assert_eq!(peer.request(), (bar, 6, vec![]));
+        let (active, _) = peer.draw(g[2], bar, 1280, 32, 1, false);
+        peer.event(layer, 0, &[serial, dims[0], dims[1]]);
+        assert_eq!(peer.request(), (layer, 6, vec![serial]));
+        let (id, op, args) = peer.request();
+        assert_eq!((id, op), (g[2], 0));
+        let pool = args[0];
+        let (id, op, args) = peer.request();
+        assert_eq!((id, op), (pool, 0));
+        let buffer = args[0];
+        assert_eq!(args[1..], [0, 380, dims[1], 1520, 0]);
+        assert_eq!(peer.request(), (surface, 8, vec![1]));
+        assert_eq!(peer.request(), (surface, 1, vec![buffer, 0, 0]));
+        assert_eq!(peer.request(), (surface, 2, vec![0, 0, 380, dims[1]]));
+        assert_eq!(peer.request(), (surface, 6, vec![]));
+        assert_eq!(peer.request(), (pool, 1, vec![]));
+        let elapsed = start.elapsed();
+        peer.idle();
+        observe(&format!("Open {elapsed:?}"), peer);
+        click(peer);
+        assert_eq!(peer.request(), (layer, 7, vec![]));
+        assert_eq!(peer.request(), (surface, 0, vec![]));
+        assert_eq!(peer.request(), (panel, 4, vec![0]));
+        assert_eq!(peer.request(), (bar, 6, vec![]));
+        let (inactive, _) = peer.draw(g[2], bar, 1280, 32, 1, false);
+        for slot in [active, inactive, buffer] {
+            peer.event(slot, 0, &[]);
+            assert_eq!(peer.request(), (slot, 0, vec![]));
+        }
+        let mut header = [0; 14];
+        ipc.read_exact(&mut header).unwrap();
+        assert_eq!(&header[10..], &4u32.to_ne_bytes());
+        header[6..10].copy_from_slice(&(snapshot.len() as u32).to_ne_bytes());
+        ipc.write_all(&header).unwrap();
+        ipc.write_all(snapshot).unwrap();
+        peer.idle();
+        observe("Closed", peer);
+    }
 }

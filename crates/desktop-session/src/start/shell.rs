@@ -3,7 +3,10 @@ use super::{
     client::{self, Client},
     linux, terminal,
 };
-use desktop_session::{Message, NO_LAYER_SHELL};
+use desktop_session::{
+    Message, NO_LAYER_SHELL,
+    applications::{Action, VARIABLES},
+};
 use std::io::Write;
 use std::os::unix::net::UnixDatagram;
 use std::path::Path;
@@ -23,6 +26,7 @@ pub(super) struct Shell {
     client: Option<Client>,
     deadline: Option<Instant>,
     escalated: bool,
+    pub request: Option<Action>,
 }
 
 impl Shell {
@@ -39,6 +43,11 @@ impl Shell {
         // Only the optional shell gets the private endpoint. It checks every
         // IPC peer against the independently verified Wayland stream.
         command.env("WORKSPACE_SWAY_SOCKET", socket);
+        for key in VARIABLES {
+            if let Some(value) = std::env::var_os(key) {
+                command.env(key, value);
+            }
+        }
         let name = terminal::display(display.as_bytes()).ok_or("Invalid shell display.")?;
         let stream = terminal::connect(socket, name, pid, uid)
             .map_err(|_| "Cannot verify Sway's display for Workspace Shell.")?;
@@ -88,6 +97,13 @@ impl Shell {
         if self.deadline.is_some_and(|end| Instant::now() >= end) {
             return Err("Workspace Shell readiness timed out. Check the connected output.");
         }
+        if self.deadline.is_none() {
+            self.request = client
+                .channel
+                .request()
+                .map_err(|_| "Invalid launcher request.")?;
+            return Ok(false);
+        }
         match client.channel.receive() {
             Ok(Some(status @ (Message::Ready | Message::ReadyGraphite)))
                 if self.deadline.is_some() =>
@@ -120,6 +136,16 @@ impl Shell {
                 Ok(false)
             }
         }
+    }
+
+    pub fn reply(&mut self, status: Message, err: &mut impl Write) -> Result<(), &'static str> {
+        if let Some(client) = self.client.as_mut()
+            && client.channel.send(status).is_err()
+        {
+            let _ = writeln!(err, "Launcher disconnected. {FALLBACK}");
+            self.retire()?;
+        }
+        Ok(())
     }
 
     fn retire(&mut self) -> Result<(), &'static str> {

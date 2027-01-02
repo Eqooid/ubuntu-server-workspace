@@ -327,6 +327,11 @@ fn fixture(root: &Path, mode: &str) -> Command {
     .env("T08_ROOT", root)
     .env("T08_CASE", mode)
     .stdout(Stdio::null());
+    if mode == "shell-launcher" {
+        cmd.env("HOME", root)
+            .env("XDG_DATA_HOME", root)
+            .env("XDG_DATA_DIRS", root.join("empty"));
+    }
     cmd
 }
 
@@ -391,6 +396,27 @@ fn simulate(root: &Path, mode: &str, socket: &Path) {
     let mut client = wayland.accept().unwrap().0;
     let mut shell =
         (mode.starts_with("shell-") || mode == "windows").then(|| wayland.accept().unwrap().0);
+    if mode == "shell-launcher" {
+        reply(
+            &listener,
+            br#"[app_id="^org\.eqooid\.WorkspaceHome$"] focus"#,
+        );
+        let _failed = wayland.accept().unwrap();
+        reply(&listener, b"workspace number 2");
+        reply(&listener, b"mode work");
+        reply(&listener, b"mode default");
+        reply(&listener, b"workspace number 1");
+        let _application = wayland.accept().unwrap();
+        reply(&listener, b"workspace number 2");
+        reply(&listener, b"mode work");
+        let _foot = wayland.accept().unwrap();
+        reply(&listener, b"workspace number 2");
+        fs::remove_file(&display).unwrap();
+        fs::remove_file(socket).unwrap();
+        fs::write(root.join("exit-home"), "").unwrap();
+        thread::sleep(Duration::from_secs(10));
+        process::exit(92);
+    }
     if !matches!(mode, "windows" | "home-actions") {
         fs::remove_file(&display).unwrap();
     }
@@ -591,10 +617,16 @@ fn supervise_case(root: &Path, mode: &str) {
     let mut other = None;
     let mut launches = 0;
     let terminal = |storage: &mut runtime::Storage, _: &Path, name: &str| {
-        assert!(matches!(mode, "windows" | "home-actions"));
+        assert!(matches!(
+            mode,
+            "windows" | "home-actions" | "shell-launcher"
+        ));
         assert_eq!(name, "wayland-7");
         assert!(storage.foot_config().unwrap().is_file());
         launches += 1;
+        if mode == "shell-launcher" {
+            return Ok(sleeper());
+        }
         if launches == 1 {
             return Ok(Command::new(root.join("missing-foot")));
         }
@@ -658,6 +690,7 @@ fn supervise_case(root: &Path, mode: &str) {
     if mode.starts_with("shell-") {
         let message = String::from_utf8(diagnostics.clone()).unwrap();
         let expected = match mode {
+            "shell-launcher" => "Cannot open application.",
             "shell-crash" => "exited unexpectedly",
             "shell-timeout" | "shell-stuck" => "readiness timed out",
             "shell-invalid" => "protocol failure",
@@ -671,7 +704,7 @@ fn supervise_case(root: &Path, mode: &str) {
         };
         assert!(message.contains(expected), "{mode}: {message}");
         assert_eq!(message.is_empty(), expected.is_empty(), "{mode}: {message}");
-        let running = expected.is_empty() || mode == "shell-graphite";
+        let running = expected.is_empty() || matches!(mode, "shell-graphite" | "shell-launcher");
         assert_eq!(session.shell.socket().is_some(), running);
         assert_eq!(session.shell.deadline().is_some(), mode == "shell-pending");
         if !running {
@@ -692,11 +725,18 @@ fn supervise_case(root: &Path, mode: &str) {
         assert!(result.is_ok());
         linux::test::signal_self();
     }
+    if mode == "shell-launcher" {
+        assert!(session.terminals.keep_confirmation);
+        assert_eq!(session.apps.len(), 1);
+        assert!(!String::from_utf8_lossy(&diagnostics).contains("private-argument"));
+    }
     let outcome = session.finish(result.clone(), &mut err);
+    assert!(session.apps.is_empty());
     assert_eq!(
         launches,
         match mode {
             "windows" => 4,
+            "shell-launcher" => 1,
             "home-actions" => 2,
             _ => 0,
         }
@@ -921,10 +961,44 @@ fn simulate_shell(mode: &str) {
                 if mode.starts_with("shell-exit-") && mode != "shell-exit-sway-first" {
                     process::exit(1);
                 }
+                if mode == "shell-launcher" {
+                    let root = PathBuf::from(env::var_os("T08_ROOT").unwrap());
+                    let item = Catalog::local()
+                        .items()
+                        .into_iter()
+                        .find(|i| matches!(i.action, Action::Desktop(_)))
+                        .unwrap();
+                    for (action, expected) in [
+                        (Action::Home, Opened),
+                        (item.action, Failed),
+                        (item.action, Opened),
+                        (Action::Terminal, Opened),
+                    ] {
+                        channel.launch(action).unwrap();
+                        loop {
+                            assert!(Instant::now() < deadline);
+                            if let Some(status) = channel.receive().unwrap() {
+                                assert_eq!(status, expected);
+                                break;
+                            }
+                            pause(deadline)
+                        }
+                        if expected == Failed {
+                            assert!(!root.join("implicit").exists());
+                            fs::write(root.join("stub"),"#!/bin/sh\nprintf '%s\\n' \"$@\" > result\nexec /usr/bin/sleep 15\n").unwrap();
+                        } else if action == item.action {
+                            while !root.join("result").exists() {
+                                assert!(Instant::now() < deadline);
+                                pause(deadline)
+                            }
+                        }
+                    }
+                }
                 if mode == "shell-crash" {
                     process::exit(7);
                 }
             }
+            Some(Confirm | Cancelled) if mode == "shell-launcher" => (),
             Some(Shutdown) => process::exit(0),
             None => pause(deadline),
             _ => panic!("unexpected shell command"),
@@ -976,6 +1050,9 @@ fn simulate_home(mode: &str) {
                 }
                 channel.send(RequestExit).unwrap();
             }
+        }
+        if mode == "shell-launcher" && message == Confirm {
+            channel.send(ConfirmExit).unwrap();
         }
         if mode == "home-actions" {
             let (expected, response) = [
@@ -1074,4 +1151,26 @@ fn interruptions_and_escalation_spare_unrelated_processes() {
 fn supervisor_death_signals_only_the_compositor_and_allows_a_fresh_start() {
     let PrivateDir(ref path, _) = PrivateDir::new();
     run_case(path, "death");
+}
+
+#[test]
+fn launcher_revalidates_uses_direct_exec_protects_work_and_cleans_up() {
+    let PrivateDir(ref root, _) = PrivateDir::new();
+    let stub = root.join("stub");
+    fs::write(&stub, "echo unexpected > implicit\n").unwrap();
+    fs::set_permissions(&stub, Permissions::from_mode(0o700)).unwrap();
+    fs::create_dir(root.join("applications")).unwrap();
+    let file = root.join("applications/test.desktop");
+    fs::write(&file,format!("[Desktop Entry]\nType=Application\nName=Fixture\nExec={} \"one two\" private-argument %% %f\n",stub.display())).unwrap();
+    let mut sentinel = Guard(sleeper().spawn().unwrap());
+    run_case(root, "shell-launcher");
+    assert!(sentinel.0.try_wait().unwrap().is_none());
+    assert_eq!(
+        fs::read_to_string(root.join("result")).unwrap(),
+        "one two\nprivate-argument\n%\n"
+    );
+    for path in [stub, file, root.join("result")] {
+        fs::remove_file(path).unwrap()
+    }
+    fs::remove_dir(root.join("applications")).unwrap()
 }

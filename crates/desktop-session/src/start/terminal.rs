@@ -14,13 +14,7 @@ const FAILED: &str =
     "Cannot start Foot. Check the login home and Foot installation, then retry Super+Enter.";
 
 pub(super) fn available() -> bool {
-    trusted(Path::new(FOOT))
-}
-
-fn trusted(path: &Path) -> bool {
-    path.symlink_metadata().is_ok_and(|m| {
-        m.is_file() && m.uid() == 0 && m.mode() & 0o6022 == 0 && m.mode() & 0o001 != 0
-    })
+    desktop_session::applications::foot_available()
 }
 
 pub(super) fn display(message: &[u8]) -> Option<&str> {
@@ -86,7 +80,11 @@ pub(super) fn connect(
 }
 
 #[derive(Default)]
-pub(super) struct Terminals(Vec<Child>);
+pub(super) struct Terminals {
+    children: Vec<Child>,
+    // Detached applications can still have unsaved work.
+    pub keep_confirmation: bool,
+}
 
 impl Terminals {
     pub(super) fn request(
@@ -102,7 +100,7 @@ impl Terminals {
         let Some(name) = display(message) else {
             return Ok(());
         };
-        if self.0.len() >= 32 {
+        if self.children.len() >= 32 {
             return Err(LIMIT);
         }
         let mut cmd = build(name)?;
@@ -110,12 +108,12 @@ impl Terminals {
         linux::wayland(&mut cmd, stream).map_err(|_| DISPLAY)?;
         ipc::run(socket, pid, uid, "workspace number 2")
             .map_err(|_| "Cannot switch to the terminal workspace. Retry Super+Enter.")?;
-        if self.0.is_empty() {
+        if self.children.is_empty() && !self.keep_confirmation {
             ipc::protect_exit(socket, pid, uid, true)
                 .map_err(|_| "Cannot enable terminal exit confirmation. Retry Super+Enter.")?;
         }
         if let Err(error) = self.spawn(signals, &mut cmd) {
-            if self.0.is_empty() {
+            if self.children.is_empty() && !self.keep_confirmation {
                 let _ = ipc::protect_exit(socket, pid, uid, false);
             }
             return Err(error);
@@ -124,17 +122,17 @@ impl Terminals {
     }
 
     fn spawn(&mut self, signals: &linux::Signals, cmd: &mut Command) -> Result<(), &'static str> {
-        self.0.push(signals.spawn(cmd).map_err(|_| FAILED)?);
+        self.children.push(signals.spawn(cmd).map_err(|_| FAILED)?);
         Ok(())
     }
 
     // Report a transition to zero clients, not every child exit.
     pub(super) fn reap(&mut self, err: &mut impl io::Write) -> io::Result<(bool, bool)> {
-        let had_windows = !self.0.is_empty();
+        let had_windows = !self.children.is_empty();
         let mut failed = false;
         let mut i = 0;
-        while i < self.0.len() {
-            if let Some(status) = self.0[i].try_wait()? {
+        while i < self.children.len() {
+            if let Some(status) = self.children[i].try_wait()? {
                 if status.code() == Some(230) || status.code().is_none() {
                     failed = true;
                     let _ = writeln!(
@@ -142,55 +140,59 @@ impl Terminals {
                         "Foot exited unexpectedly ({status}). Check Foot and retry Super+Enter."
                     );
                 }
-                self.0.swap_remove(i).wait()?; // cached by try_wait above
+                self.children.swap_remove(i).wait()?; // cached by try_wait above
             } else {
                 i += 1;
             }
         }
-        Ok((had_windows && self.0.is_empty(), failed))
+        Ok((had_windows && self.children.is_empty(), failed))
     }
 
     pub(super) fn shutdown(&mut self) -> Result<(), &'static str> {
-        // Both deadlines are shared across all windows. Never signal a
-        // shell, descendant, process group or PID obtained from Sway.
-        for force in [false, true] {
-            for child in &mut self.0 {
-                if force {
-                    if matches!(child.try_wait(), Ok(None)) {
-                        let _ = child.kill();
-                    }
-                } else {
-                    let _ = linux::terminate(child);
-                }
-            }
-            let deadline = Instant::now() + Duration::from_millis(450);
-            loop {
-                self.0
-                    .retain_mut(|child| !matches!(child.try_wait(), Ok(Some(_))));
-                if self.0.is_empty() {
-                    return if force {
-                        Err("Foot shutdown timed out. Forced closure may have lost terminal work.")
-                    } else {
-                        Ok(())
-                    };
-                }
-                if Instant::now() >= deadline {
-                    break;
-                }
-                pause(deadline);
-            }
-        }
-        Err("Cleanup incomplete. Cannot confirm all owned Foot processes exited.")
+        shutdown(&mut self.children)
     }
 
     pub(super) fn empty(&self) -> bool {
-        self.0.is_empty()
+        self.children.is_empty()
     }
+}
+
+pub(super) fn shutdown(children: &mut Vec<Child>) -> Result<(), &'static str> {
+    // Both deadlines are shared across all windows. Never signal a
+    // shell, descendant, process group or PID obtained from Sway.
+    for force in [false, true] {
+        for child in &mut *children {
+            if force {
+                if matches!(child.try_wait(), Ok(None)) {
+                    let _ = child.kill();
+                }
+            } else {
+                let _ = linux::terminate(child);
+            }
+        }
+        let deadline = Instant::now() + Duration::from_millis(450);
+        loop {
+            children.retain_mut(|child| !matches!(child.try_wait(), Ok(Some(_))));
+            if children.is_empty() {
+                return if force {
+                    Err("Client shutdown timed out. Forced closure may have lost work.")
+                } else {
+                    Ok(())
+                };
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            pause(deadline);
+        }
+    }
+    Err("Cleanup incomplete. Cannot confirm all owned application processes exited.")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use desktop_session::applications::trusted_foot as trusted;
 
     #[test]
     fn executable_checks_reject_missing_paths_links_and_directories() {

@@ -3,8 +3,10 @@
 
 mod input;
 mod ipc;
+mod launcher;
 mod model;
 mod panel;
+mod popup;
 mod wallpaper;
 use ipc::{Endpoint, Link};
 use panel::Panel;
@@ -108,6 +110,11 @@ fn run() -> Result<ExitCode> {
         refocus: false,
         pointer: None,
         panel: Panel::default(),
+        popup: None,
+        menu_slots: vec![],
+        modifiers: Default::default(),
+        launching: false,
+        home_confirm: false,
         bar: None,
         fonts: None,
         pending: vec![],
@@ -138,6 +145,21 @@ fn run() -> Result<ExitCode> {
                     }
                 }
             }
+            Some(
+                reply @ (Message::Opened | Message::Failed | Message::Limit | Message::Unavailable),
+            ) if shell.launching => {
+                shell.launching = false;
+                if let Some(popup) = &mut shell.popup {
+                    popup.menu.reply(reply)
+                }
+            }
+            Some(Message::AppExited) if active => {
+                shell.panel.unavailable = true;
+                shell.panel.dirty = true;
+            }
+            Some(reply @ (Message::Confirm | Message::Cancelled)) if active => {
+                shell.home_confirm = reply == Message::Confirm;
+            }
             Some(_) => return Err("Unexpected supervisor message".into()),
             None => {}
         }
@@ -147,12 +169,17 @@ fn run() -> Result<ExitCode> {
             if std::mem::take(&mut shell.refocus) {
                 ipc.invalidate()
             }
+            let toggle_menu = shell.panel.request == Some(model::Target::Applications);
+            if toggle_menu {
+                shell.panel.request = None;
+            }
             let action = if shell.entered || ipc.busy() {
                 None
             } else {
                 shell.panel.request.take()
             };
             if ipc.update(action).is_err() {
+                shell.dismiss();
                 shell.panel.set(None);
                 shell.panel.reset();
                 link = if std::mem::take(&mut retry) {
@@ -164,7 +191,21 @@ fn run() -> Result<ExitCode> {
                 if let Some(model) = ipc.snapshot.take() {
                     shell.panel.set(Some(model))
                 }
-                if std::mem::take(&mut ipc.toggle)
+                let toggle = std::mem::take(&mut ipc.toggle);
+                let other = std::mem::take(&mut ipc.other_binding);
+                if ipc.confirming || shell.home_confirm || other {
+                    shell.dismiss();
+                    shell.panel.cancel();
+                    shell.panel.request = None;
+                } else if toggle_menu && shell.panel.model.is_some() {
+                    if shell.popup.is_some() {
+                        shell.dismiss()
+                    } else if !shell.launching && shell.open_launcher(&qh).is_err() {
+                        shell.launcher_failed()
+                    }
+                } else if toggle && shell.popup.is_some() {
+                    shell.dismiss()
+                } else if toggle
                     && shell.keyboard.is_some()
                     && shell
                         .bar
@@ -176,6 +217,20 @@ fn run() -> Result<ExitCode> {
             }
         }
         shell.draw(&qh, &mut busy, &mut graphite)?;
+        if shell.popup.as_ref().is_some_and(|popup| popup.menu.dismiss) {
+            shell.dismiss()
+        }
+        if let Some(action) = shell
+            .popup
+            .as_mut()
+            .and_then(|popup| popup.menu.request.take())
+        {
+            channel.launch(action)?;
+            shell.launching = true;
+        }
+        if shell.draw_launcher().is_err() {
+            shell.launcher_failed()
+        }
         if shell.draw_panel().is_err() {
             shell.close_panel();
             shell.fonts = None;
@@ -206,7 +261,12 @@ fn run() -> Result<ExitCode> {
         if let Some(ipc) = &link {
             fds.push(PollFd::new(&ipc.stream, PollFlags::IN))
         }
-        let timeout = link.as_ref().and_then(Link::timeout);
+        let timeout = link
+            .as_ref()
+            .and_then(Link::timeout)
+            .into_iter()
+            .chain(shell.popup.as_ref().and_then(popup::Popup::timeout))
+            .min();
         match poll(&mut fds, timeout.as_ref()) {
             Err(rustix::io::Errno::INTR) => continue,
             result => {
@@ -244,6 +304,11 @@ struct Shell {
     refocus: bool,
     pointer: Option<ThemedPointer>,
     panel: Panel,
+    popup: Option<popup::Popup>,
+    menu_slots: Vec<Slot>,
+    modifiers: smithay_client_toolkit::seat::keyboard::Modifiers,
+    launching: bool,
+    home_confirm: bool,
     bar: Option<Bar>,
     fonts: Option<Fonts>,
     pending: Vec<Slot>,
@@ -324,6 +389,7 @@ impl Shell {
     }
 
     fn close_panel(&mut self) {
+        self.dismiss();
         self.bar = None;
         self.entered = false;
         self.panel.reset();
@@ -336,7 +402,8 @@ impl Shell {
         };
         let surface = &mut bar.surface;
         let wl = surface.layer.wl_surface();
-        let interactive = self.panel.focus.is_some();
+        let interactive =
+            self.panel.focus.is_some() || self.popup.is_some() && self.keyboard.is_some();
         if interactive != bar.interactive {
             surface.layer.set_keyboard_interactivity(if interactive {
                 KeyboardInteractivity::Exclusive
@@ -495,6 +562,9 @@ impl OutputHandler for Shell {
 
 impl LayerShellHandler for Shell {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
+        if self.popup.as_ref().is_some_and(|p| &p.layer == layer) {
+            self.dismiss()
+        }
         self.surfaces.retain(|s| &s.layer != layer);
         if self.bar.as_ref().is_some_and(|b| &b.surface.layer == layer) {
             self.close_panel()
@@ -510,15 +580,27 @@ impl LayerShellHandler for Shell {
         _: u32,
     ) {
         // SCTK acknowledges every serial before this callback.
+        if let Some(popup) = &mut self.popup
+            && &popup.layer == layer
+        {
+            popup.configured = Some(configure.new_size);
+        }
         if let Some(bar) = &mut self.bar
             && &bar.surface.layer == layer
         {
             if bar.surface.configured.map(|v| v.0) != Some(configure.new_size.0) {
+                self.popup = None;
+                self.panel.open = false;
                 self.panel.reset()
             }
             bar.surface.configured = Some(configure.new_size);
         }
         if let Some(surface) = self.surfaces.iter_mut().find(|s| &s.layer == layer) {
+            if surface.configured != Some(configure.new_size)
+                && let Some(popup) = &mut self.popup
+            {
+                popup.menu.dismiss = true
+            }
             surface.configured = Some(configure.new_size);
         }
     }

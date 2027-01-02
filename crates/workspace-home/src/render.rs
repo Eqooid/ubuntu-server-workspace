@@ -307,7 +307,7 @@ pub fn draw(data: &mut [u8], size: Size, fonts: &Fonts, ui: &Ui, hostname: &str)
     let status = l.primary.y - 26;
     c.fill(line(status - 17), 0, t.line);
     let (message, ink) = if ui.confirm {
-        ("Exit closes terminals and may lose work.", t.danger)
+        ("Exit closes apps and terminals. Save work first.", t.danger)
     } else if let Some(e) = ui.error {
         (e, t.danger)
     } else if ui.pending.is_some() {

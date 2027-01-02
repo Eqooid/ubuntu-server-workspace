@@ -435,3 +435,30 @@ Median client PSS rose from 1123 to 2859 KiB (+1736 KiB, about 1.70 MiB). The pe
 Calculated panel storage is four bytes per physical pixel, aligned to 64 bytes per slot. At 1920 logical pixels wide and scale two, one 3840x64 buffer needs 983,040 bytes. Two panel slots can overlap until release. The shell keeps reusable font outlines and builds fresh immutable buffers on changes. No continuous frame callbacks or idle refresh timer.
 
 The fixture excludes Sway, real input, GPU and service costs. It cannot establish physical composition, full desktop memory, idle CPU or the 130/150/170 MiB goals. Retain the 15 MiB shell investigation threshold and T21 accounting requirements.
+
+## T16 Application Launcher
+
+Development observations on 2027-01-02 in Ubuntu WSL2, x86_64 GNU. Built approved main 5feb0b7 and T16 with stable Rust 1.101.0, the same local GNU linker and cargo build --workspace --release --locked. Sizes are executable file bytes. The wallpaper remains a separate unchanged asset.
+
+| Binary | T15a rebuild | T16 | Change |
+|---|---:|---:|---:|
+| workspace-shell | 2,887,272 | 3,175,624 | +288,352 |
+| desktop-session | 700,992 | 812,376 | +111,384 |
+| workspace-home | 2,765,760 | 2,770,160 | +4,400 |
+| workspace-benchmark | 743,328 | 743,328 | 0 |
+
+The [offline tests](DEVELOPMENT.md#t16-application-launcher) drove the release shell using simulated Wayland, input and Sway IPC peers. A 1280×720 output used scale one, a solid background and 512 temporary Desktop Entries referencing one harmless executable. Opening includes directory discovery, a pointer click, simulated configure and the first committed menu buffer. PSS comes from the client's smaps_rollup after idle wire checks. There was no new surface traffic during the 60 ms quiet checks.
+
+| Stage | Client PSS, KiB | Time to menu commit, ms |
+|---|---:|---:|
+| Panel before first open | 3,309 | — |
+| First open | 3,521 | 21.33 |
+| First close | 3,521 | — |
+| Second open | 3,565 | 28.23 |
+| Second close | 3,565 | — |
+
+Relative to the initial T16 process, the second open and second close each measured +256 KiB. Allocator retention can persist after object release. A separate warm renderer test with 512 matching localized names measured 3.87 ms for editing, filtering, sorting and drawing visible rows. These are individual development samples. They exclude real seat and presentation latency, compositor, GPU, supervisor, application costs and full icon themes.
+
+Calculated storage for one maximum 380×492 logical ARGB slot is 747,840 bytes at scale one or 2,991,360 bytes at scale two. Two slots may overlap until release. The client drops each local mapping after commit. The transient PNG cache holds up to 24 images of 128×128×4 bytes (1.5 MiB of pixels). Localized text may retain up to 4 MiB of font input plus bounded outlines until dismissal. An open menu at high scale can exceed the investigation target.
+
+The 2 MiB closed and 8 MiB open incremental goals still need a paired baseline. The 100 ms warm-open and 50 ms search targets need representative native trials. Desktop totals of 130/150/170 MiB PSS remain unqualified. Formal qualification belongs to T21.

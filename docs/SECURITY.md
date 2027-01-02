@@ -66,6 +66,16 @@ Recheck a selection in a fresh tree. Only a canonical decimal workspace number o
 
 Limit dispatch to 32 messages per turn. A partial frame or outstanding reply has a two-second deadline. On errors clear the model, hit map, pending selection and keyboard focus. Allow one reconnect per shell lifetime with the same peer checks, new subscription and fresh snapshot. Otherwise show unavailable information. Missing fonts, unsupported geometry (below 160 logical pixels wide, above 8192 physical pixels wide or outside integer scales 1 through 4) or a failed panel buffer disable the panel while leaving the wallpaper available. Shell loss keeps the T13 fallback. No independent restart loop.
 
+### T16 launcher boundary
+
+After the readiness handshake only the shell channel accepts a ten-byte launch datagram. It carries a sequence number, a Home, Foot or external tag and a little-endian 64-bit selector. Built-ins require a zero payload. Check framing, direction, sequence and active state before dispatch. Shell text, commands and paths never cross this boundary. Malformed requests retire the optional client. A single selection can be in flight from the UI.
+
+The external selector uses Rust's DefaultHasher over the winning path, entry contents, resolved program, arguments and localized name. It detects stale selections across the matching builds. It provides no authentication. The supervisor repeats the [entire discovery policy](APPLICATION_LAUNCHER.md#entry-policy) and takes the command exclusively from a fresh eligible entry. A compromised client can request eligible actions. Treat installation of a desktop file as granting a launch choice to the user. Trust the local account, data roots, executable directories and their ancestors. Protect them against replacement. This does not sandbox application behavior or defend against a malicious account, hash collision or same-user replacement between checks and exec.
+
+The ordinary-user supervisor verifies a new Wayland connection and passes its descriptor. It clears the environment, supplies a fixed PATH, runtime, Wayland session and display, home and selected XDG and locale values. No inherited display, bus address, control endpoint or Sway IPC variable. Standard streams go to null. The Linux wrapper builds bounded C strings before fork, restores signal behavior, arms the existing parent-death safeguard and calls execve directly. Invalid formats return errors without an implicit shell fallback. An explicit interpreter in a supported executable script still runs that script. Diagnostics omit entry text, search terms, arguments and child output.
+
+Home focus uses a fixed app ID criterion. Window identity only guides focus. Cleanup uses unreaped Child handles. See the [Sway criteria reference](https://man.archlinux.org/man/sway.5.en#CRITERIA) for the all-windows title warning. The supervisor never signals a window ID, detached program or process group. Independent shortcuts and Home require confirmation after an external launch even if the direct process exits. The existing shutdown grace period and Home fallback apply on shell loss.
+
 ## Controls required for later tasks
 
 - Reject privileged graphical startup. Preserve device permissions. Launch fixed executables with structured arguments and avoid arbitrary shell evaluation.

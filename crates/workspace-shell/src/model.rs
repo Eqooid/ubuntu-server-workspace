@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
+    Applications,
     Space(u64),
     Window(u64),
 }
@@ -113,14 +114,14 @@ impl Model {
     }
 
     pub fn targets(&self) -> impl Iterator<Item = Target> + '_ {
-        self.spaces
-            .iter()
-            .map(|s| Target::Space(s.id))
+        std::iter::once(Target::Applications)
+            .chain(self.spaces.iter().map(|s| Target::Space(s.id)))
             .chain(self.windows().iter().map(|w| Target::Window(w.id)))
     }
 
     pub fn command(&self, target: Target) -> Option<String> {
         let window = match target {
+            Target::Applications => return None,
             Target::Window(key) => self.windows().iter().find(|w| w.id == key)?,
             Target::Space(key) => {
                 let ws = self.spaces.iter().find(|w| w.id == key)?;

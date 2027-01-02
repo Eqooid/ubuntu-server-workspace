@@ -1,7 +1,10 @@
 mod client;
 mod home;
 mod ipc;
-use desktop_session::Message;
+use desktop_session::{
+    Message,
+    applications::{self, Action, Catalog},
+};
 mod linux;
 mod runtime;
 mod shell;
@@ -21,6 +24,7 @@ use std::time::{Duration, Instant};
 use std::{env, thread};
 
 const STARTUP: Duration = Duration::from_secs(10);
+const UNAVAILABLE: &str = "Application unavailable or changed. Reopen Applications.";
 const OUTPUT_ERROR: &str = "Cannot write desktop session status.";
 
 pub fn run() -> ExitCode {
@@ -106,6 +110,7 @@ struct Session<'a> {
     home: Option<home::Home>,
     shell: shell::Shell,
     terminals: terminal::Terminals,
+    apps: Vec<Child>,
     signals: &'a linux::Signals,
 }
 
@@ -117,6 +122,7 @@ impl<'a> Session<'a> {
             home: None,
             shell: shell::Shell::default(),
             terminals: terminal::Terminals::default(),
+            apps: Vec::new(),
             signals,
         }
     }
@@ -219,13 +225,35 @@ impl<'a> Session<'a> {
                 self.shell.unexpected_exit(err)?;
                 disconnect_deadline = None;
             }
+            let mut i = 0;
+            while i < self.apps.len() {
+                if let Some(status) = self.apps[i]
+                    .try_wait()
+                    .map_err(|_| "Cannot inspect application.")?
+                {
+                    let _ = self.apps.swap_remove(i).wait();
+                    if !status.success() {
+                        let _ = writeln!(
+                            err,
+                            "Application exited unsuccessfully. Check Wayland support and retry."
+                        );
+                        self.shell.reply(Message::AppExited, err)?;
+                    }
+                } else {
+                    i += 1
+                }
+            }
             let (last, failed) = self
                 .terminals
                 .reap(err)
                 .map_err(|_| "Cannot inspect Foot children.")?;
             let focus_home = || ipc::run(&socket, child.id(), uid, "workspace number 1");
             if last {
-                let direct = ipc::protect_exit(&socket, child.id(), uid, false);
+                let direct = if self.terminals.keep_confirmation {
+                    Ok(())
+                } else {
+                    ipc::protect_exit(&socket, child.id(), uid, false)
+                };
                 if focus_home().is_err() || direct.is_err() {
                     let _ = writeln!(
                         err,
@@ -237,9 +265,72 @@ impl<'a> Session<'a> {
             if failed {
                 home.send(Message::TerminalError)?;
             }
-            let from_home = match home.action(self.terminals.empty())? {
-                Some(Message::Shutdown) => return Ok(()),
+            // A simultaneous Home exit must take priority over a launch.
+            let home_action =
+                home.action(self.terminals.empty() && !self.terminals.keep_confirmation)?;
+            if home_action == Some(Message::Shutdown) {
+                return Ok(());
+            }
+            if let Some(action) = self.shell.request.take() {
+                let result = if home.confirming {
+                    Err("Cancel exit before launching an application.")
+                } else {
+                    match action {
+                        Action::Home => ipc::run(
+                            &socket,
+                            child.id(),
+                            uid,
+                            r#"[app_id="^org\.eqooid\.WorkspaceHome$"] focus"#,
+                        ),
+                        Action::Terminal => self.terminals.request(
+                            home.display.as_bytes(),
+                            |name| terminal(storage, &socket, name),
+                            &socket,
+                            child.id(),
+                            uid,
+                            self.signals,
+                        ),
+                        Action::Desktop(_) if self.apps.len() >= 32 => {
+                            Err("Close an application and retry.")
+                        }
+                        Action::Desktop(id) => launch_application(
+                            id,
+                            &socket,
+                            child.id(),
+                            uid,
+                            &home.display,
+                            self.signals,
+                            &mut self.terminals,
+                        )
+                        .map(|app| self.apps.push(app)),
+                    }
+                };
+                let reply = match result {
+                    Ok(()) => Message::Opened,
+                    Err(reason) => {
+                        let _ = writeln!(err, "{reason}");
+                        if reason == UNAVAILABLE || reason == terminal::UNAVAILABLE {
+                            Message::Unavailable
+                        } else if reason == terminal::LIMIT {
+                            Message::Limit
+                        } else {
+                            Message::Failed
+                        }
+                    }
+                };
+                self.shell.reply(reply, err)?;
+                if home_action.is_none() {
+                    continue;
+                }
+            }
+            let from_home = match home_action {
                 Some(Message::OpenTerminal) => true,
+                Some(status @ (Message::Confirm | Message::Cancelled)) => {
+                    if self.shell.deadline().is_none() {
+                        self.shell.reply(status, err)?;
+                    }
+                    continue;
+                }
                 Some(_) => continue,
                 None => false,
             };
@@ -297,10 +388,12 @@ impl<'a> Session<'a> {
         if home.is_ok() || self.home.as_mut().is_some_and(|h| h.exited() == Ok(true)) {
             self.home = None;
         }
+        let apps = terminal::shutdown(&mut self.apps);
         let terminals = self.terminals.shutdown();
         let stopped = self.child.as_mut().map_or(Ok(()), stop);
         let cleanup = if self.home.is_none()
             && self.shell.socket().is_none()
+            && self.apps.is_empty()
             && self.terminals.empty()
             && (stopped.is_ok()
                 || matches!(self.child.as_mut().map(Child::try_wait), Some(Ok(Some(_)))))
@@ -319,6 +412,7 @@ impl<'a> Session<'a> {
             shell,
             home,
             terminals,
+            apps,
             stopped,
             cleanup,
             self.signals.check(),
@@ -371,4 +465,63 @@ fn stop(child: &mut Child) -> Result<(), &'static str> {
         return Err("Sway shutdown timed out after forced termination.");
     }
     Err("Graceful Sway shutdown timed out. The owned child exited after escalation.")
+}
+
+fn launch_application(
+    id: u64,
+    socket: &Path,
+    pid: u32,
+    uid: u32,
+    display: &str,
+    signals: &linux::Signals,
+    terminals: &mut terminal::Terminals,
+) -> Result<Child, &'static str> {
+    const FAILED: &str = "Cannot open application. Check installation and permissions, then retry.";
+    let entry = Catalog::local().resolve(id).ok_or(UNAVAILABLE)?;
+    let home = env::home_dir().filter(|p| p.is_absolute()).ok_or(FAILED)?;
+    let name = terminal::display(display.as_bytes()).ok_or(FAILED)?;
+    let stream = terminal::connect(socket, name, pid, uid)?;
+    let mut command = Command::new(entry.program);
+    command
+        .args(entry.args)
+        .current_dir(&home)
+        .env_clear()
+        .env("PATH", applications::PATH)
+        .env("LANG", "C.UTF-8")
+        .env("HOME", home)
+        .env(
+            "XDG_RUNTIME_DIR",
+            socket.parent().and_then(Path::parent).ok_or(FAILED)?,
+        )
+        .env("XDG_SESSION_TYPE", "wayland")
+        .env("WAYLAND_DISPLAY", name)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    for key in applications::VARIABLES {
+        if let Some(value) = env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+    linux::wayland(&mut command, stream).map_err(|_| FAILED)?;
+    // Leave the floating Home on workspace one. A tiled application there
+    // could otherwise open behind the required Home window.
+    ipc::run(socket, pid, uid, "workspace number 2")?;
+    let arm = terminals.empty() && !terminals.keep_confirmation;
+    if arm {
+        ipc::protect_exit(socket, pid, uid, true)?;
+    }
+    match signals.application(&mut command) {
+        Ok(child) => {
+            terminals.keep_confirmation = true;
+            Ok(child)
+        }
+        Err(_) => {
+            if arm {
+                let _ = ipc::protect_exit(socket, pid, uid, false);
+            }
+            let _ = ipc::run(socket, pid, uid, "workspace number 1");
+            Err(FAILED)
+        }
+    }
 }
